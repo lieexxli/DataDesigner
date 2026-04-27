@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import pytest
 
-from data_designer.engine.models.clients.parsing import extract_reasoning_content, extract_tool_calls
+from data_designer.engine.models.clients.parsing import extract_reasoning_content, extract_tool_calls, strip_think_tags
 from data_designer.engine.models.clients.types import (
     ChatCompletionRequest,
     EmbeddingRequest,
@@ -251,3 +251,41 @@ def test_extract_reasoning_content_works_with_object_style_message() -> None:
         reasoning_content = "legacy object"
 
     assert extract_reasoning_content(Msg()) == "from object"
+
+
+# --- strip_think_tags ---
+
+
+@pytest.mark.parametrize(
+    ("text", "expected_content", "expected_thinking"),
+    [
+        ("Hello world", "Hello world", None),
+        (None, None, None),
+        ("", None, None),
+        ("<think>I'm reasoning</think>\nFinal answer", "Final answer", "I'm reasoning"),
+        (
+            "<think>Step 1\nStep 2</think>Result",
+            "Result",
+            "Step 1\nStep 2",
+        ),
+        (
+            "<think>first</think><think>second</think>Answer",
+            "Answer",
+            "first\nsecond",
+        ),
+        ("<think>only thinking</think>", None, "only thinking"),
+    ],
+    ids=[
+        "no-think-tags",
+        "none-input",
+        "empty-string",
+        "single-think-block",
+        "multiline-think-block",
+        "multiple-think-blocks",
+        "only-think-no-content",
+    ],
+)
+def test_strip_think_tags(text: str | None, expected_content: str | None, expected_thinking: str | None) -> None:
+    content, thinking = strip_think_tags(text)
+    assert content == expected_content
+    assert thinking == expected_thinking

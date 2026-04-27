@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import uuid
 from typing import Any
 
@@ -26,6 +27,29 @@ from data_designer.engine.models.clients.types import (
 
 logger = logging.getLogger(__name__)
 
+_THINK_TAG_RE = re.compile(r"<think>(.*?)</think>", re.DOTALL)
+
+
+def strip_think_tags(text: str | None) -> tuple[str | None, str | None]:
+    """Strip inline <think>...</think> blocks from model output.
+
+    Some reasoning models embed thinking content directly in text rather than
+    using a dedicated response field. This function removes those blocks and
+    returns them separately so they can be stored as reasoning_content instead
+    of polluting the main column value.
+
+    Returns:
+        (cleaned_text, thinking_content) — either may be None.
+    """
+    if not text:
+        return None, None
+    thinking_parts = _THINK_TAG_RE.findall(text)
+    if not thinking_parts:
+        return text, None
+    cleaned = _THINK_TAG_RE.sub("", text).strip() or None
+    thinking = "\n".join(part.strip() for part in thinking_parts) or None
+    return cleaned, thinking
+
 
 # ---------------------------------------------------------------------------
 # High-level response parsers
@@ -37,9 +61,13 @@ def parse_chat_completion_response(response: Any) -> ChatCompletionResponse:
     message = get_value_from(first_choice, "message")
     tool_calls = extract_tool_calls(get_value_from(message, "tool_calls"))
     images = extract_images_from_chat_message(message)
+    content = coerce_message_content(get_value_from(message, "content"))
+    reasoning_content = extract_reasoning_content(message)
+    content, inline_thinking = strip_think_tags(content)
+    reasoning_content = reasoning_content or inline_thinking
     assistant_message = AssistantMessage(
-        content=coerce_message_content(get_value_from(message, "content")),
-        reasoning_content=extract_reasoning_content(message),
+        content=content,
+        reasoning_content=reasoning_content,
         tool_calls=tool_calls,
         images=images,
     )
@@ -52,9 +80,13 @@ async def aparse_chat_completion_response(response: Any) -> ChatCompletionRespon
     message = get_value_from(first_choice, "message")
     tool_calls = extract_tool_calls(get_value_from(message, "tool_calls"))
     images = await aextract_images_from_chat_message(message)
+    content = coerce_message_content(get_value_from(message, "content"))
+    reasoning_content = extract_reasoning_content(message)
+    content, inline_thinking = strip_think_tags(content)
+    reasoning_content = reasoning_content or inline_thinking
     assistant_message = AssistantMessage(
-        content=coerce_message_content(get_value_from(message, "content")),
-        reasoning_content=extract_reasoning_content(message),
+        content=content,
+        reasoning_content=reasoning_content,
         tool_calls=tool_calls,
         images=images,
     )

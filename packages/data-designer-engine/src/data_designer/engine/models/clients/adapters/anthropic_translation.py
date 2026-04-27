@@ -7,7 +7,7 @@ import json
 import re
 from typing import Any
 
-from data_designer.engine.models.clients.parsing import extract_usage
+from data_designer.engine.models.clients.parsing import extract_usage, strip_think_tags
 from data_designer.engine.models.clients.types import (
     AssistantMessage,
     ChatCompletionRequest,
@@ -76,7 +76,11 @@ def parse_anthropic_response(response_json: dict[str, Any]) -> ChatCompletionRes
         if block_type == "text":
             text = block.get("text", "")
             if text:
-                text_parts.append(text)
+                cleaned, inline_thinking = strip_think_tags(text)
+                if cleaned:
+                    text_parts.append(cleaned)
+                if inline_thinking:
+                    thinking_parts.append(inline_thinking)
         elif block_type == "tool_use":
             tool_calls.append(
                 ToolCall(

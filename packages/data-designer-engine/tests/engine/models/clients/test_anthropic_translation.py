@@ -256,6 +256,35 @@ def test_parse_anthropic_response_maps_tool_use_and_thinking() -> None:
     assert json.loads(response.message.tool_calls[0].arguments_json) == {"query": "weather"}
 
 
+def test_parse_anthropic_response_strips_inline_think_tags_from_text_block() -> None:
+    response = parse_anthropic_response(
+        {
+            "content": [
+                {"type": "text", "text": "<think>I should think about this carefully.</think>\n\n星火青春"},
+            ],
+            "usage": {"input_tokens": 100, "output_tokens": 50},
+        }
+    )
+
+    assert response.message.content == "星火青春"
+    assert response.message.reasoning_content == "I should think about this carefully."
+
+
+def test_parse_anthropic_response_inline_think_tags_do_not_override_thinking_block() -> None:
+    response = parse_anthropic_response(
+        {
+            "content": [
+                {"type": "thinking", "thinking": "Native thinking block."},
+                {"type": "text", "text": "<think>Inline think.</think>\nAnswer"},
+            ],
+            "usage": {"input_tokens": 10, "output_tokens": 5},
+        }
+    )
+
+    assert response.message.content == "Answer"
+    assert response.message.reasoning_content == "Native thinking block.\nInline think."
+
+
 def test_translate_non_tool_message_rejects_unsupported_role() -> None:
     with pytest.raises(ValueError, match="does not support message role"):
         translate_non_tool_message({"role": "system", "content": "Nope"})
