@@ -37,7 +37,7 @@ class ExportableConfigBase(ConfigBase):
         yaml_str = yaml.dump(self.to_dict(), indent=indent, **kwargs)
         if path is None:
             return yaml_str
-        with open(path, "w") as f:
+        with open(path, "w", encoding="utf-8") as f:
             f.write(yaml_str)
 
     def to_json(self, path: str | Path | None = None, *, indent: int | None = 2, **kwargs) -> str | None:
@@ -55,5 +55,5 @@ class ExportableConfigBase(ConfigBase):
         json_str = serialize_data(self.to_dict(), indent=indent, **kwargs)
         if path is None:
             return json_str
-        with open(path, "w") as f:
+        with open(path, "w", encoding="utf-8") as f:
             f.write(json_str)

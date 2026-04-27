@@ -287,7 +287,7 @@ class ArtifactStorage(BaseModel):
         Raises:
             FileNotFoundError: If metadata file doesn't exist.
         """
-        with open(self.metadata_file_path, "r") as file:
+        with open(self.metadata_file_path, "r", encoding="utf-8") as file:
             return json.load(file)
 
     def write_metadata(self, metadata: dict) -> Path:
@@ -300,8 +300,8 @@ class ArtifactStorage(BaseModel):
             Path to the written metadata file.
         """
         self.mkdir_if_needed(self.base_dataset_path)
-        with open(self.metadata_file_path, "w") as file:
-            json.dump(metadata, file, indent=2, sort_keys=True)
+        with open(self.metadata_file_path, "w", encoding="utf-8") as file:
+            json.dump(metadata, file, indent=2, sort_keys=True, ensure_ascii=False)
         return self.metadata_file_path
 
     def update_metadata(self, updates: dict) -> Path:
