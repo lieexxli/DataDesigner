@@ -323,6 +323,18 @@ PREDEFINED_PROVIDERS = [
         "api_key": OPENAI_API_KEY_ENV_VAR_NAME,
     },
     {
+        "name": "minimax",
+        "endpoint": "https://api.minimaxi.com/anthropic",
+        "provider_type": "anthropic",
+        "api_key": "MINIMAX_API_KEY",
+    },
+    {
+        "name": "ark",
+        "endpoint": "https://ark.cn-beijing.volces.com/api/v3",
+        "provider_type": "openai",
+        "api_key": "ARK_API_KEY",
+    },
+    {
         "name": OPENROUTER_PROVIDER_NAME,
         "endpoint": "https://openrouter.ai/api/v1",
         "provider_type": "openai",
