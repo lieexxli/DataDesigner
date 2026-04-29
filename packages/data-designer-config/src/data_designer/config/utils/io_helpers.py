@@ -58,7 +58,7 @@ def load_config_file(file_path: Path) -> dict:
         raise InvalidFilePathError(f"Configuration file not found: {file_path}")
 
     try:
-        with open(file_path) as f:
+        with open(file_path, encoding="utf-8") as f:
             content = yaml.safe_load(f)
 
         if content is None:
@@ -83,7 +83,7 @@ def save_config_file(file_path: Path, config: dict) -> None:
     # Ensure parent directory exists
     file_path.parent.mkdir(parents=True, exist_ok=True)
 
-    with open(file_path, "w") as f:
+    with open(file_path, "w", encoding="utf-8") as f:
         yaml.safe_dump(
             config,
             f,
@@ -230,7 +230,7 @@ def _smart_load_yaml_internal(yaml_in: str | Path | dict, *, from_url: bool) -> 
     elif not from_url and isinstance(yaml_in, str) and is_http_url(yaml_in):
         yaml_out = _load_config_from_url(yaml_in)
     elif isinstance(yaml_in, Path) or (isinstance(yaml_in, str) and os.path.isfile(yaml_in)):
-        with open(yaml_in) as file:
+        with open(yaml_in, encoding="utf-8") as file:
             yaml_out = yaml.safe_load(file)
     elif isinstance(yaml_in, str):
         if not from_url and yaml_in.endswith((".yaml", ".yml")) and not os.path.isfile(yaml_in):
