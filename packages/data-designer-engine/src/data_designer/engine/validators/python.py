@@ -200,6 +200,7 @@ class PythonValidator(BaseValidator):
                 codebase_path,
             ],
             text=True,
+            encoding="utf-8",
             capture_output=True,
             check=False,
             cwd=Path.cwd(),
