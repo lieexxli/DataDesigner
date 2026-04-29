@@ -281,6 +281,12 @@ class CodeResponseRecipe(ResponseRecipe[str]):
                     source=response,
                 ) from None
 
+            if not code_block.code.strip():
+                raise ParserException(
+                    "Empty code block in response.",
+                    source=response,
+                )
+
             # Only report this as a parser error if there was a mismatch.
             if code_block.code_lang and code_block.code_lang != self.syntax:
                 raise ParserException(
