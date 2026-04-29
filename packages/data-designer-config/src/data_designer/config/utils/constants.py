@@ -393,6 +393,19 @@ PREDEFINED_PROVIDERS_MODEL_MAP = {
             "inference_parameters": DEFAULT_EMBEDDING_INFERENCE_PARAMS,
         },
     },
+    "minimax": {
+        "text": {"model": "MiniMax-M2.7", "inference_parameters": DEFAULT_TEXT_INFERENCE_PARAMS | {"timeout": 300}},
+    },
+    "ark": {
+        "text": {
+            "model": "doubao-seed-2-0-pro-260215",
+            "inference_parameters": DEFAULT_TEXT_INFERENCE_PARAMS | {"timeout": 300},
+        },
+        "vision": {
+            "model": "doubao-seed-2-0-pro-260215",
+            "inference_parameters": DEFAULT_VISION_INFERENCE_PARAMS | {"timeout": 300},
+        },
+    },
 }
 
 # Persona locale metadata - used by the CLI and the person sampler.
