@@ -615,7 +615,7 @@ def test_update_metadata_paths(tmp_path: Path) -> None:
     }
 
     metadata_path = tmp_path / "metadata.json"
-    with open(metadata_path, "w") as f:
+    with open(metadata_path, "w", encoding="utf-8") as f:
         json.dump(metadata, f)
 
     updated = HuggingFaceHubClient._update_metadata_paths(metadata_path)

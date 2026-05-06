@@ -110,7 +110,7 @@ def test_artifact_storage_write_metadata(stub_artifact_storage):
     assert file_path.exists()
     assert file_path == stub_artifact_storage.metadata_file_path
 
-    with open(file_path, "r") as f:
+    with open(file_path, "r", encoding="utf-8") as f:
         loaded_metadata = json.load(f)
     assert loaded_metadata == metadata
 
@@ -351,7 +351,7 @@ def test_write_metadata_content_and_formatting(stub_artifact_storage):
     metadata = {"key1": "value1", "key2": [1, 2, 3]}
     stub_artifact_storage.write_metadata(metadata)
 
-    with open(stub_artifact_storage.metadata_file_path, "r") as f:
+    with open(stub_artifact_storage.metadata_file_path, "r", encoding="utf-8") as f:
         content = f.read()
         loaded_data = json.loads(content)
 

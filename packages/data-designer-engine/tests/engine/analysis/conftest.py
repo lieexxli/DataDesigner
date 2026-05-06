@@ -73,7 +73,7 @@ def dataset_profiler(
     artifact_storage: ArtifactStorage,
 ) -> DataDesignerDatasetProfiler:
     # Ensure the final dataset path exists
-    with open(stub_dataset_path / "column_configs.json", "r") as f:
+    with open(stub_dataset_path / "column_configs.json", "r", encoding="utf-8") as f:
         column_configs = json.load(f)
 
     model_config = Mock(spec=ModelConfig)

@@ -348,7 +348,7 @@ class HuggingFaceHubClient:
             HuggingFaceUploadError: If dataset card generation or upload fails
         """
         try:
-            with open(metadata_path) as f:
+            with open(metadata_path, encoding="utf-8") as f:
                 metadata = json.load(f)
         except json.JSONDecodeError as e:
             raise HuggingFaceHubClientUploadError(f"Failed to parse {METADATA_FILENAME}: {e}") from e
@@ -358,7 +358,7 @@ class HuggingFaceHubClient:
         builder_config = None
         if builder_config_path.exists():
             try:
-                with open(builder_config_path) as f:
+                with open(builder_config_path, encoding="utf-8") as f:
                     builder_config = json.load(f)
             except json.JSONDecodeError as e:
                 raise HuggingFaceHubClientUploadError(f"Failed to parse builder_config.json: {e}") from e
@@ -421,7 +421,7 @@ class HuggingFaceHubClient:
         Returns:
             Updated metadata dictionary with corrected paths
         """
-        with open(metadata_path) as f:
+        with open(metadata_path, encoding="utf-8") as f:
             metadata = json.load(f)
 
         if "file_paths" in metadata:
@@ -486,7 +486,7 @@ class HuggingFaceHubClient:
             )
 
         try:
-            with open(metadata_path) as f:
+            with open(metadata_path, encoding="utf-8") as f:
                 json.load(f)
         except json.JSONDecodeError as e:
             raise HuggingFaceHubClientUploadError(f"Invalid JSON in {METADATA_FILENAME}: {e}")
@@ -496,7 +496,7 @@ class HuggingFaceHubClient:
             if not builder_config_path.is_file():
                 raise HuggingFaceHubClientUploadError(f"{SDG_CONFIG_FILENAME} is not a file: {builder_config_path}")
             try:
-                with open(builder_config_path) as f:
+                with open(builder_config_path, encoding="utf-8") as f:
                     json.load(f)
             except json.JSONDecodeError as e:
                 raise HuggingFaceHubClientUploadError(f"Invalid JSON in {SDG_CONFIG_FILENAME}: {e}")

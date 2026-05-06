@@ -51,7 +51,7 @@ def _get_module_and_object_names(fully_qualified_object: str) -> tuple[str, str]
 
 def _check_class_exists_in_file(filepath: str, class_name: str) -> None:
     try:
-        with open(filepath, "r") as file:
+        with open(filepath, "r", encoding="utf-8") as file:
             source = file.read()
     except FileNotFoundError:
         raise PluginLoadError(f"Could not read source code at {filepath!r}")
