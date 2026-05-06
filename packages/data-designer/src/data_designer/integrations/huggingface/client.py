@@ -377,7 +377,7 @@ class HuggingFaceHubClient:
             raise HuggingFaceHubClientUploadError(f"Failed to generate dataset card: {e}") from e
 
         try:
-            card.push_to_hub(repo_id, repo_type="dataset")
+            card.push_to_hub(repo_id, repo_type="dataset", token=self._token)
         except Exception as e:
             raise HuggingFaceHubClientUploadError(f"Failed to push dataset card to hub: {e}") from e
 
