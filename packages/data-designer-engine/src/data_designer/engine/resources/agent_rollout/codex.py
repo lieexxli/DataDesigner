@@ -92,7 +92,14 @@ class CodexAgentRolloutFormatHandler(AgentRolloutFormatHandler):
                         reasoning_content=reasoning_content,
                     )
                 )
-            elif item_type in {"function_call", "custom_tool_call", "apply_patch_call"}:
+            elif item_type in {
+                "function_call",
+                "custom_tool_call",
+                "apply_patch_call",
+                "web_search_call",
+                "tool_search_call",
+                "image_generation_call",
+            }:
                 reasoning_content = "\n\n".join(pending_reasoning) if pending_reasoning else None
                 pending_reasoning.clear()
                 messages.append(
@@ -114,7 +121,14 @@ class CodexAgentRolloutFormatHandler(AgentRolloutFormatHandler):
                         ],
                     )
                 )
-            elif item_type in {"function_call_output", "custom_tool_call_output", "apply_patch_call_output"}:
+            elif item_type in {
+                "function_call_output",
+                "custom_tool_call_output",
+                "apply_patch_call_output",
+                "web_search_call_output",
+                "tool_search_output",
+                "image_generation_call_output",
+            }:
                 messages.append(
                     build_message(
                         role="tool",
