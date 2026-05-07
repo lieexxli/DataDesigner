@@ -292,7 +292,7 @@ class BaseInferenceParams(ConfigBase, ABC):
     """
 
     generation_type: GenerationType
-    max_parallel_requests: int = Field(default=4, ge=1)
+    max_parallel_requests: int = Field(default=20, ge=1)
     timeout: int | None = Field(default=None, ge=1)
     extra_body: dict[str, Any] | None = None
 

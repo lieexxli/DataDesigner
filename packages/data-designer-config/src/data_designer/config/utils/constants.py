@@ -340,6 +340,12 @@ PREDEFINED_PROVIDERS = [
         "provider_type": "openai",
         "api_key": OPENROUTER_API_KEY_ENV_VAR_NAME,
     },
+    {
+        "name": "deepseek",
+        "endpoint": "https://api.deepseek.com",
+        "provider_type": "openai",
+        "api_key": "DEEPSEEK_API_KEY",
+    },
 ]
 
 
@@ -404,6 +410,12 @@ PREDEFINED_PROVIDERS_MODEL_MAP = {
         "vision": {
             "model": "doubao-seed-2-0-pro-260215",
             "inference_parameters": DEFAULT_VISION_INFERENCE_PARAMS | {"timeout": 300},
+        },
+    },
+    "deepseek": {
+        "text": {
+            "model": "deepseek-v4-pro",
+            "inference_parameters": DEFAULT_TEXT_INFERENCE_PARAMS,
         },
     },
 }
