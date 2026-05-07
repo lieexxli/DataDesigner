@@ -102,6 +102,10 @@ class CodexAgentRolloutFormatHandler(AgentRolloutFormatHandler):
             }:
                 reasoning_content = "\n\n".join(pending_reasoning) if pending_reasoning else None
                 pending_reasoning.clear()
+                call_id = (
+                    coerce_optional_str(payload.get("call_id")) or coerce_optional_str(payload.get("id")) or item_type
+                )
+                tool_name = coerce_optional_str(payload.get("name")) or item_type
                 messages.append(
                     build_message(
                         role="assistant",
@@ -109,10 +113,10 @@ class CodexAgentRolloutFormatHandler(AgentRolloutFormatHandler):
                         reasoning_content=reasoning_content,
                         tool_calls=[
                             {
-                                "id": require_string(payload.get("call_id"), f"Codex tool call id in {file_path}"),
+                                "id": call_id,
                                 "type": "function",
                                 "function": {
-                                    "name": require_string(payload.get("name"), f"Codex tool name in {file_path}"),
+                                    "name": tool_name,
                                     "arguments": stringify_json_value(payload.get("arguments"))
                                     if "arguments" in payload
                                     else stringify_text_value(payload.get("input")),
@@ -129,14 +133,14 @@ class CodexAgentRolloutFormatHandler(AgentRolloutFormatHandler):
                 "tool_search_output",
                 "image_generation_call_output",
             }:
+                output_call_id = (
+                    coerce_optional_str(payload.get("call_id")) or coerce_optional_str(payload.get("id")) or item_type
+                )
                 messages.append(
                     build_message(
                         role="tool",
                         content=payload.get("output"),
-                        tool_call_id=require_string(
-                            payload.get("call_id"),
-                            f"Codex tool output id in {file_path}",
-                        ),
+                        tool_call_id=output_call_id,
                     )
                 )
             elif item_type == "reasoning":

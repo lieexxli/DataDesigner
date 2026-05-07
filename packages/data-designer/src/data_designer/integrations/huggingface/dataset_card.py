@@ -88,7 +88,9 @@ class DataDesignerDatasetCard(DatasetCard):
             "repo_id": repo_id,
             "num_records": actual_num_records,
             "target_num_records": target_num_records,
-            "num_columns": len(schema),
+            "num_columns": len(schema)
+            if schema
+            else (num_columns_configured if num_columns_configured > 0 else len(column_stats)),
             "size_categories": size_categories,
             "all_columns": schema,
             "column_statistics": column_stats,
@@ -103,7 +105,8 @@ class DataDesignerDatasetCard(DatasetCard):
         }
 
         # Create card from template
-        card = cls.from_template(card_data, template_path=str(cls.default_template_path), **template_vars)
+        template_str = cls.default_template_path.read_text(encoding="utf-8")
+        card = cls.from_template(card_data, template_str=template_str, **template_vars)
         return card
 
     @staticmethod
