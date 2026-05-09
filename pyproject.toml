@@ -15,7 +15,11 @@ version = "0.0.0"  # Placeholder, never used since package = false
 description = "DataDesigner monorepo workspace"
 requires-python = ">=3.10"
 dependencies = [
+    "bm25s>=0.3.2",
     "ipywidgets>=8.1.8",
+    "mcp>=1.26.0",
+    "pymupdf>=1.27.2",
+    "rich>=14.3.3",
 ]
 
 [build-system]
