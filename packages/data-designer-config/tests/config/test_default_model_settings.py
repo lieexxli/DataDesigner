@@ -56,7 +56,7 @@ def test_get_default_inference_parameters():
 
 def test_get_builtin_model_configs():
     builtin_model_configs = get_builtin_model_configs()
-    assert len(builtin_model_configs) == 12
+    assert len(builtin_model_configs) == 19
     assert builtin_model_configs[0].alias == "nvidia-text"
     assert builtin_model_configs[0].model == "nvidia/nemotron-3-nano-30b-a3b"
     assert builtin_model_configs[0].provider == "nvidia"
@@ -93,11 +93,32 @@ def test_get_builtin_model_configs():
     assert builtin_model_configs[11].alias == "openrouter-embedding"
     assert builtin_model_configs[11].model == "openai/text-embedding-3-large"
     assert builtin_model_configs[11].provider == "openrouter"
+    assert builtin_model_configs[12].alias == "minimax-text"
+    assert builtin_model_configs[12].model == "MiniMax-M2.7"
+    assert builtin_model_configs[12].provider == "minimax"
+    assert builtin_model_configs[13].alias == "ark-text"
+    assert builtin_model_configs[13].model == "doubao-seed-2-0-pro-260215"
+    assert builtin_model_configs[13].provider == "ark"
+    assert builtin_model_configs[14].alias == "ark-vision"
+    assert builtin_model_configs[14].model == "doubao-seed-2-0-pro-260215"
+    assert builtin_model_configs[14].provider == "ark"
+    assert builtin_model_configs[15].alias == "deepseek-text"
+    assert builtin_model_configs[15].model == "deepseek-v4-pro"
+    assert builtin_model_configs[15].provider == "deepseek"
+    assert builtin_model_configs[16].alias == "dashscope-text"
+    assert builtin_model_configs[16].model == "qwen3.6-plus"
+    assert builtin_model_configs[16].provider == "dashscope"
+    assert builtin_model_configs[17].alias == "dashscope-vision"
+    assert builtin_model_configs[17].model == "qwen3.6-plus"
+    assert builtin_model_configs[17].provider == "dashscope"
+    assert builtin_model_configs[18].alias == "dashscope-ocr"
+    assert builtin_model_configs[18].model == "qwen-vl-ocr-2025-11-20"
+    assert builtin_model_configs[18].provider == "dashscope"
 
 
 def test_get_builtin_model_providers():
     builtin_model_providers = get_builtin_model_providers()
-    assert len(builtin_model_providers) == 3
+    assert len(builtin_model_providers) == 7
     assert builtin_model_providers[0].name == "nvidia"
     assert builtin_model_providers[0].endpoint == "https://integrate.api.nvidia.com/v1"
     assert builtin_model_providers[0].provider_type == "openai"
@@ -108,11 +129,31 @@ def test_get_builtin_model_providers():
     assert builtin_model_providers[1].provider_type == "openai"
     assert builtin_model_providers[1].api_key == "OPENAI_API_KEY"
     assert builtin_model_providers[1].extra_headers is None
-    assert builtin_model_providers[2].name == "openrouter"
-    assert builtin_model_providers[2].endpoint == "https://openrouter.ai/api/v1"
-    assert builtin_model_providers[2].provider_type == "openai"
-    assert builtin_model_providers[2].api_key == "OPENROUTER_API_KEY"
+    assert builtin_model_providers[2].name == "minimax"
+    assert builtin_model_providers[2].endpoint == "https://api.minimaxi.com/anthropic"
+    assert builtin_model_providers[2].provider_type == "anthropic"
+    assert builtin_model_providers[2].api_key == "MINIMAX_API_KEY"
     assert builtin_model_providers[2].extra_headers is None
+    assert builtin_model_providers[3].name == "ark"
+    assert builtin_model_providers[3].endpoint == "https://ark.cn-beijing.volces.com/api/v3"
+    assert builtin_model_providers[3].provider_type == "openai"
+    assert builtin_model_providers[3].api_key == "ARK_API_KEY"
+    assert builtin_model_providers[3].extra_headers is None
+    assert builtin_model_providers[4].name == "openrouter"
+    assert builtin_model_providers[4].endpoint == "https://openrouter.ai/api/v1"
+    assert builtin_model_providers[4].provider_type == "openai"
+    assert builtin_model_providers[4].api_key == "OPENROUTER_API_KEY"
+    assert builtin_model_providers[4].extra_headers is None
+    assert builtin_model_providers[5].name == "deepseek"
+    assert builtin_model_providers[5].endpoint == "https://api.deepseek.com"
+    assert builtin_model_providers[5].provider_type == "openai"
+    assert builtin_model_providers[5].api_key == "DEEPSEEK_API_KEY"
+    assert builtin_model_providers[5].extra_headers is None
+    assert builtin_model_providers[6].name == "dashscope"
+    assert builtin_model_providers[6].endpoint == "https://dashscope.aliyuncs.com/compatible-mode/v1"
+    assert builtin_model_providers[6].provider_type == "openai"
+    assert builtin_model_providers[6].api_key == "DASHSCOPE_API_KEY"
+    assert builtin_model_providers[6].extra_headers is None
 
 
 def test_get_default_model_configs_path_exists(tmp_path: Path):

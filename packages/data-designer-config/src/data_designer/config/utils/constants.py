@@ -347,6 +347,12 @@ PREDEFINED_PROVIDERS = [
         "provider_type": "openai",
         "api_key": "DEEPSEEK_API_KEY",
     },
+    {
+        "name": "dashscope",
+        "endpoint": "https://dashscope.aliyuncs.com/compatible-mode/v1",
+        "provider_type": "openai",
+        "api_key": "DASHSCOPE_API_KEY",
+    },
 ]
 
 
@@ -417,6 +423,20 @@ PREDEFINED_PROVIDERS_MODEL_MAP = {
         "text": {
             "model": "deepseek-v4-pro",
             "inference_parameters": DEFAULT_TEXT_INFERENCE_PARAMS,
+        },
+    },
+    "dashscope": {
+        "text": {
+            "model": "qwen3.6-plus",
+            "inference_parameters": DEFAULT_TEXT_INFERENCE_PARAMS,
+        },
+        "vision": {
+            "model": "qwen3.6-plus",
+            "inference_parameters": DEFAULT_VISION_INFERENCE_PARAMS,
+        },
+        "ocr": {
+            "model": "qwen-vl-ocr-2025-11-20",
+            "inference_parameters": DEFAULT_VISION_INFERENCE_PARAMS,
         },
     },
 }
