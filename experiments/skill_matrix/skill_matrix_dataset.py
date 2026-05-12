@@ -14,6 +14,7 @@ Run:
 from __future__ import annotations
 
 from argparse import ArgumentParser
+from pathlib import Path
 
 from pydantic import BaseModel, Field
 
@@ -470,7 +471,12 @@ def main() -> None:
             dataset_name=args.dataset_name,
             resume=ResumeMode.IF_POSSIBLE,
         )
-        print(f"Saved to: {results.artifact_storage.final_dataset_path}")
+        base = results.artifact_storage.final_dataset_path
+        csv_path = results.export(Path(base) / "dataset.csv")
+        jsonl_path = results.export(Path(base) / "dataset.jsonl")
+        print(f"Saved to : {base}")
+        print(f"  CSV   → {csv_path}")
+        print(f"  JSONL → {jsonl_path}")
 
     results.display_sample_record()
 
