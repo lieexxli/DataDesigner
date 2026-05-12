@@ -19,6 +19,7 @@ from pydantic import BaseModel, Field
 
 import data_designer.config as dd
 from data_designer.interface import DataDesigner
+from data_designer.interface.data_designer import ResumeMode
 
 # ── 技能矩阵维度 ──────────────────────────────────────────────────────────────
 
@@ -110,7 +111,7 @@ AGENT_PROMPT = """\
 {{ task_scenario.code_context }}
 </context>
 
-Solve this task. Your primary tool(s): {{ task_scenario.expected_tools | join(", ") }}.
+Solve this task. Your primary tool(s): {{ task_scenario.expected_tools | string }}.
 """
 
 JUDGE_SYSTEM_PROMPT = """\
@@ -333,7 +334,7 @@ def main() -> None:
             config,
             num_records=args.num_records,
             dataset_name=args.dataset_name,
-            resume=dd.ResumeMode.IF_POSSIBLE,
+            resume=ResumeMode.IF_POSSIBLE,
         )
         print(f"Saved to: {results.artifact_storage.final_dataset_path}")
 
