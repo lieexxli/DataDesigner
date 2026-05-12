@@ -116,7 +116,7 @@ MATRIX_SIZE = len(TOOLS) * len(INTERACTION_STYLES) * len(PERMISSION_MODES) * len
 
 MODEL_NAME = "MiniMax-M2.7"
 DEFAULT_ALIAS = "minimax-text"
-JUDGE_DEFAULT_ALIAS = "minimax-text"
+JUDGE_DEFAULT_ALIAS = "openrouter-text"
 
 # 工具使用频率权重（基于真实 Claude Code 会话中各工具的调用比例）
 # 高频工具生成更多样本，低频工具保留最小覆盖

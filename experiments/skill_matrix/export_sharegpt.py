@@ -21,9 +21,10 @@ import pandas as pd
 SYSTEM_PROMPT = (
     "You are Claude Code, an AI coding assistant. "
     "You have access to tools: Bash, Read, Edit, Write, Glob, Grep, Agent, Skill, AskUserQuestion, "
-    "TodoWrite, TaskCreate, TaskGet, TaskList, TaskStop, TaskUpdate, ToolSearch, "
+    "TaskCreate, TaskGet, TaskList, TaskStop, TaskUpdate, ToolSearch, "
     "EnterPlanMode, ExitPlanMode, EnterWorktree, ExitWorktree, ListMcpResourcesTool, "
-    "ReadMcpResourceTool, Monitor, NotebookEdit, PowerShell, WebSearch, WebFetch, LSP. "
+    "ReadMcpResourceTool, Monitor, NotebookEdit, PowerShell, WebSearch, WebFetch, LSP, "
+    "CronCreate, CronDelete, CronList. "
     "Think step by step. Use the minimum tools necessary."
 )
 
@@ -35,17 +36,37 @@ SCORE_COLS = [
 ]
 
 
+def _to_json_safe(obj: Any) -> Any:
+    """递归将 ndarray / pyarrow 等非 JSON 可序列化类型转为原生 Python 对象。"""
+    if isinstance(obj, dict):
+        return {k: _to_json_safe(v) for k, v in obj.items()}
+    if isinstance(obj, (list, tuple)):
+        return [_to_json_safe(v) for v in obj]
+    # numpy / pyarrow array-like
+    if hasattr(obj, "tolist"):
+        return _to_json_safe(obj.tolist())
+    # pandas NA / numpy scalar
+    try:
+        import math
+
+        if isinstance(obj, float) and math.isnan(obj):
+            return None
+    except Exception:
+        pass
+    return obj
+
+
 def normalize_tool_args(args: Any) -> dict[str, Any]:
     """Return tool args as a JSON object for stable ShareGPT export."""
     if isinstance(args, dict):
-        return {key: value for key, value in args.items() if value is not None}
+        return _to_json_safe({key: value for key, value in args.items() if value is not None})
     if isinstance(args, str):
         try:
             parsed = json.loads(args)
         except json.JSONDecodeError:
             return {"raw": args}
-        return parsed if isinstance(parsed, dict) else {"value": parsed}
-    return {"value": args}
+        return _to_json_safe(parsed) if isinstance(parsed, dict) else {"value": _to_json_safe(parsed)}
+    return {"value": _to_json_safe(args)}
 
 
 def trajectory_to_messages(agent_trajectory: dict | None) -> list[dict]:
