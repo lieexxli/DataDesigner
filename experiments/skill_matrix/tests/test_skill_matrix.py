@@ -9,7 +9,7 @@ from skill_matrix_dataset import DIFFICULTIES, DOMAINS, PATTERNS, TOOLS, build_c
 
 
 def test_matrix_dimensions():
-    assert set(TOOLS) == {"Bash", "Read", "Edit", "Glob", "Grep", "Agent"}
+    assert set(TOOLS) == {"Bash", "Read", "Edit", "Write", "Glob", "Grep", "Agent", "WebSearch", "WebFetch", "LSP"}
     assert set(PATTERNS) == {"single_step", "two_step", "multi_step", "planning"}
     assert set(DOMAINS) == {"Python", "TypeScript", "Go", "general", "docs", "Git"}
     assert set(DIFFICULTIES) == {"easy", "medium", "hard"}

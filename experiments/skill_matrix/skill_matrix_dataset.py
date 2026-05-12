@@ -23,7 +23,7 @@ from data_designer.interface.data_designer import ResumeMode
 
 # ── 技能矩阵维度 ──────────────────────────────────────────────────────────────
 
-TOOLS = ["Bash", "Read", "Edit", "Glob", "Grep", "Agent"]
+TOOLS = ["Bash", "Read", "Edit", "Write", "Glob", "Grep", "Agent", "WebSearch", "WebFetch", "LSP"]
 PATTERNS = ["single_step", "two_step", "multi_step", "planning"]
 DOMAINS = ["Python", "TypeScript", "Go", "general", "docs", "Git"]
 DIFFICULTIES = ["easy", "medium", "hard"]
@@ -50,7 +50,7 @@ class TaskScenario(BaseModel):
         ...,
         min_length=1,
         max_length=4,
-        description="Ordered list of Claude Code tools the agent should use (Bash/Read/Edit/Write/Glob/Grep/Agent).",
+        description="Ordered list of Claude Code tools the agent should use (Bash/Read/Edit/Write/Glob/Grep/Agent/WebSearch/WebFetch/LSP).",
     )
     success_criteria: str = Field(
         ...,
@@ -65,7 +65,7 @@ class AgentStep(BaseModel):
     )
     tool: str = Field(
         ...,
-        description="Exact tool name: Bash / Read / Edit / Write / Glob / Grep / Agent",
+        description="Exact tool name: Bash / Read / Edit / Write / Glob / Grep / Agent / WebSearch / WebFetch / LSP",
     )
     args: str = Field(
         ...,
@@ -78,7 +78,10 @@ class AgentStep(BaseModel):
             "For Read: paste realistic file content. "
             "For Bash: paste realistic terminal output. "
             "For Glob/Grep: paste realistic file/match list. "
-            "For Edit/Write: confirm with 'File updated.' or 'File created.'"
+            "For Edit/Write: confirm with 'File updated.' or 'File created.' "
+            "For WebSearch: paste realistic search result titles and URLs. "
+            "For WebFetch: paste realistic extracted page content (key paragraphs). "
+            "For LSP: paste realistic symbol info, references list, or type errors."
         ),
     )
 
@@ -127,9 +130,38 @@ Rules:
 
 {% if primary_tool == "Read" %}
 SPECIAL RULE for Read tasks:
-- code_context must show ONLY the file tree / directory listing and file names — NOT the actual file content.
+- code_context must show ONLY the file tree / directory listing with file names and brief descriptions.
   Example: "src/auth/middleware.py (120 lines) — JWT validation logic"
-- The agent must Read the file to discover what's inside. Never reveal the code in code_context.
+- Never reveal actual file content in code_context — the agent must Read to discover it.
+
+{% elif primary_tool == "Write" %}
+SPECIAL RULE for Write tasks:
+- The task is to CREATE a new file that does not yet exist.
+- code_context should show the surrounding project structure or interface/type definitions the new file must conform to.
+- task_description must make clear what the new file should contain (e.g. "create a new module", "add a config file", "write a test suite for X").
+- success_criteria: the new file exists and is correct.
+
+{% elif primary_tool == "WebSearch" %}
+SPECIAL RULE for WebSearch tasks:
+- The task requires finding external information (library docs, best practices, API specs, error solutions).
+- code_context should show the code or error that prompted the search — NOT the search results.
+- task_description: "search for X" or "find how to Y" — the answer is not in the codebase.
+- success_criteria: agent finds and applies the correct information from search.
+
+{% elif primary_tool == "WebFetch" %}
+SPECIAL RULE for WebFetch tasks:
+- The task requires reading a specific URL (a changelog, an API spec, a GitHub issue, an RFC).
+- code_context must include the actual URL to fetch (e.g. https://docs.example.com/api or a GitHub URL).
+- task_description: "read this URL and extract X" or "fetch the changelog at <url> and summarise breaking changes".
+- success_criteria: agent extracts the correct information from the page.
+
+{% elif primary_tool == "LSP" %}
+SPECIAL RULE for LSP tasks:
+- The task uses code-intelligence operations: find references, jump to definition, list type errors, trace a call hierarchy.
+- code_context must show real code with named symbols the LSP query targets (function names, class names, interfaces).
+- task_description: "find all callers of X", "jump to definition of Y", "list type errors in Z", "show implementations of interface W".
+- success_criteria: agent navigates the code correctly using LSP results.
+
 {% else %}
 - code_context: must contain ACTUAL code/output (10-30 lines), not a placeholder.
 {% endif %}
@@ -156,11 +188,15 @@ You are Claude Code, an AI coding assistant. Generate a realistic agent trajecto
 
 Available tools:
 - Bash(command, description): run shell commands, tests, git operations
-- Read(file_path): read a file and return its contents
-- Edit(file_path, old_string, new_string): make a precise targeted edit
-- Write(file_path, content): write or overwrite a file
+- Read(file_path): read a file and return its full contents
+- Edit(file_path, old_string, new_string): make a precise targeted edit to an existing file
+- Write(file_path, content): create a new file or overwrite an existing one
 - Glob(pattern): find files matching a glob pattern
 - Grep(pattern, path): search file contents with regex
+- Agent(prompt): delegate a subtask to a subagent
+- WebSearch(query): search the web; returns titles and URLs of relevant results
+- WebFetch(url, prompt): fetch a specific URL and extract information from it
+- LSP(operation, ...): code intelligence — find_references(symbol, file), go_to_definition(symbol, file), get_type_errors(file), list_symbols(file)
 
 Rules for filling the trajectory:
 - `reasoning`: one sentence explaining WHY before calling the tool.
@@ -169,9 +205,13 @@ Rules for filling the trajectory:
   - Bash → paste realistic terminal output (exit codes, stdout, timing).
   - Glob → list realistic matching file paths.
   - Grep → list realistic matching lines with line numbers.
-  - Edit/Write → "File updated successfully." or "File created."
+  - Edit → "File updated successfully."
+  - Write → "File created successfully." followed by a brief summary of what was written.
+  - WebSearch → paste 3-5 realistic search results with titles and URLs.
+  - WebFetch → paste key extracted content from the page (relevant paragraphs, 10-20 lines).
+  - LSP → paste realistic symbol locations, reference list, or type error messages.
 - Use the minimum steps needed. No redundant calls.
-- For planning tasks: steps should be Read/Glob/Grep to gather context; conclusion is the plan document.
+- For planning tasks: steps should be Read/Glob/Grep/LSP to gather context; conclusion is the plan document.
 """
 
 AGENT_PROMPT = """\
@@ -264,14 +304,7 @@ def build_config(
     sampling_strategy: dd.SamplingStrategy = dd.SamplingStrategy.SHUFFLE,
 ) -> dd.DataDesignerConfigBuilder:
     config_builder = dd.DataDesignerConfigBuilder()
-    if model_alias not in [m.alias for m in config_builder._model_configs]:
-        config_builder.add_model_config(
-            dd.ModelConfig(
-                alias=model_alias,
-                model=MODEL_NAME,
-                provider="minimax",
-            )
-        )
+    # 使用内置 minimax-text 别名，DataDesignerConfigBuilder 已预配置
 
     # 1. 技能矩阵 Sampler 列
     config_builder.add_column(
