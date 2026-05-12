@@ -77,17 +77,34 @@ difficulty: {{ difficulty }}
 
 Rules:
 - task_description: self-contained, no references to "the file from earlier".
-- code_context: must contain ACTUAL code/output (10-30 lines), not a placeholder.
 - expected_tools: must start with {{ primary_tool }}.
-- task_pattern guide:
-    single_step: exactly 1 tool call.
-    two_step: exactly 2 tool calls (e.g. Grep then Edit).
-    multi_step: 3-5 tool calls across multiple files.
-    planning: starts with a planning step (TodoWrite or Agent delegation).
 - difficulty guide:
     easy: one obvious correct answer, clear scope.
     medium: requires judgment, multiple valid approaches.
     hard: multi-file changes, edge cases, or ambiguous requirements.
+
+{% if primary_tool == "Read" %}
+SPECIAL RULE for Read tasks:
+- code_context must show ONLY the file tree / directory listing and file names — NOT the actual file content.
+  Example: "src/auth/middleware.py (120 lines) — JWT validation logic"
+- The agent must Read the file to discover what's inside. Never reveal the code in code_context.
+{% else %}
+- code_context: must contain ACTUAL code/output (10-30 lines), not a placeholder.
+{% endif %}
+
+{% if task_pattern == "planning" %}
+SPECIAL RULE for planning tasks:
+- The task asks the agent to produce a PLAN only — not to execute changes.
+- task_description must explicitly say "create a plan", "outline the steps", or "design the approach".
+- expected_tools should reflect planning tools: TodoWrite, Agent, Read (to gather context), Glob/Grep (to survey scope).
+- success_criteria should describe what a good plan document looks like, not working code.
+{% elif task_pattern == "single_step" %}
+- expected_tools: exactly 1 tool.
+{% elif task_pattern == "two_step" %}
+- expected_tools: exactly 2 tools (e.g. Grep then Edit).
+{% elif task_pattern == "multi_step" %}
+- expected_tools: 3-5 tools across multiple files.
+{% endif %}
 """
 
 AGENT_SYSTEM_PROMPT = """\
@@ -102,6 +119,9 @@ You are Claude Code, an AI coding assistant with access to these tools:
 Work step by step. Before each tool call, briefly state your intent.
 After the tool result, explain what you learned or did next.
 Use the minimum number of tool calls necessary.
+
+When the task asks you to create a plan or outline steps, output a structured plan document
+(sections, bullet points, rationale) — do NOT attempt to execute code changes.
 """
 
 AGENT_PROMPT = """\
@@ -111,6 +131,9 @@ AGENT_PROMPT = """\
 {{ task_scenario.code_context }}
 </context>
 
+{% if task_pattern == "planning" %}
+Your job is to produce a clear, structured PLAN only. Do not write or edit any code.
+{% endif %}
 Solve this task. Your primary tool(s): {{ task_scenario.expected_tools | string }}.
 """
 
