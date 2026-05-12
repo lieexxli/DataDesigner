@@ -58,6 +58,48 @@ class TaskScenario(BaseModel):
     )
 
 
+class AgentStep(BaseModel):
+    reasoning: str = Field(
+        ...,
+        description="One sentence: why this tool is being called and what we expect to learn.",
+    )
+    tool: str = Field(
+        ...,
+        description="Exact tool name: Bash / Read / Edit / Write / Glob / Grep / Agent",
+    )
+    args: str = Field(
+        ...,
+        description='Tool arguments as a compact JSON string, e.g. {"file_path": "src/main.py"} or {"command": "pytest", "description": "run tests"}. Never empty — always include at least one argument.',
+    )
+    result: str = Field(
+        ...,
+        description=(
+            "Realistic simulated output of this tool call (10-30 lines). "
+            "For Read: paste realistic file content. "
+            "For Bash: paste realistic terminal output. "
+            "For Glob/Grep: paste realistic file/match list. "
+            "For Edit/Write: confirm with 'File updated.' or 'File created.'"
+        ),
+    )
+
+
+class AgentTrajectory(BaseModel):
+    plan: str = Field(
+        ...,
+        description="One or two sentences describing the overall approach before starting.",
+    )
+    steps: list[AgentStep] = Field(
+        ...,
+        min_length=1,
+        max_length=6,
+        description="Ordered sequence of tool calls, each with reasoning, args, and simulated result.",
+    )
+    conclusion: str = Field(
+        ...,
+        description="Final answer or summary after completing all steps.",
+    )
+
+
 # ── Prompts ───────────────────────────────────────────────────────────────────
 
 SCENARIO_SYSTEM_PROMPT = """\
@@ -108,33 +150,43 @@ SPECIAL RULE for planning tasks:
 """
 
 AGENT_SYSTEM_PROMPT = """\
-You are Claude Code, an AI coding assistant with access to these tools:
+You are Claude Code, an AI coding assistant. Generate a realistic agent trajectory as structured JSON.
+
+Available tools:
 - Bash(command, description): run shell commands, tests, git operations
-- Read(file_path): read file contents
-- Edit(file_path, old_string, new_string): make precise, targeted edits
-- Write(file_path, content): write new files
-- Glob(pattern): find files by name pattern
+- Read(file_path): read a file and return its contents
+- Edit(file_path, old_string, new_string): make a precise targeted edit
+- Write(file_path, content): write or overwrite a file
+- Glob(pattern): find files matching a glob pattern
 - Grep(pattern, path): search file contents with regex
 
-Work step by step. Before each tool call, briefly state your intent.
-After the tool result, explain what you learned or did next.
-Use the minimum number of tool calls necessary.
-
-When the task asks you to create a plan or outline steps, output a structured plan document
-(sections, bullet points, rationale) — do NOT attempt to execute code changes.
+Rules for filling the trajectory:
+- `reasoning`: one sentence explaining WHY before calling the tool.
+- `result`: simulate a REALISTIC output (10-30 lines). Never leave it generic.
+  - Read → paste plausible file content consistent with the task context.
+  - Bash → paste realistic terminal output (exit codes, stdout, timing).
+  - Glob → list realistic matching file paths.
+  - Grep → list realistic matching lines with line numbers.
+  - Edit/Write → "File updated successfully." or "File created."
+- Use the minimum steps needed. No redundant calls.
+- For planning tasks: steps should be Read/Glob/Grep to gather context; conclusion is the plan document.
 """
 
 AGENT_PROMPT = """\
-{{ task_scenario.task_description }}
+Task: {{ task_scenario.task_description }}
 
 <context>
 {{ task_scenario.code_context }}
 </context>
 
+Expected tools: {{ task_scenario.expected_tools | string }}
+Success criteria: {{ task_scenario.success_criteria }}
+
 {% if task_pattern == "planning" %}
-Your job is to produce a clear, structured PLAN only. Do not write or edit any code.
+Produce a structured plan in `conclusion`. Steps should only gather context (Read/Glob/Grep).
 {% endif %}
-Solve this task. Your primary tool(s): {{ task_scenario.expected_tools | string }}.
+
+Generate the agent trajectory as structured JSON.
 """
 
 JUDGE_SYSTEM_PROMPT = """\
@@ -144,14 +196,14 @@ Penalize unnecessary tool calls, hallucinated file paths, vague reasoning, or re
 """
 
 JUDGE_PROMPT = """\
-Evaluate this agent response as training data for a coding assistant.
+Evaluate this agent trajectory as training data for a coding assistant.
 
 Task: {{ task_scenario.task_description }}
 Expected tools: {{ task_scenario.expected_tools }}
 Success criteria: {{ task_scenario.success_criteria }}
 
-Agent response:
-{{ agent_response }}
+Agent trajectory ({{ agent_trajectory.steps | length }} steps):
+{{ agent_trajectory | string }}
 """
 
 JUDGE_SCORES = [
@@ -260,14 +312,14 @@ def build_config(
         )
     )
 
-    # 3. Agent 行为模拟（捕获完整多轮轨迹）
+    # 3. Agent 轨迹生成（结构化，Pydantic 强制格式）
     config_builder.add_column(
-        dd.LLMTextColumnConfig(
-            name="agent_response",
+        dd.LLMStructuredColumnConfig(
+            name="agent_trajectory",
             model_alias=model_alias,
+            output_format=AgentTrajectory,
             system_prompt=AGENT_SYSTEM_PROMPT,
             prompt=AGENT_PROMPT,
-            with_trace=dd.TraceType.ALL_MESSAGES,
         )
     )
 
@@ -302,13 +354,14 @@ def build_config(
     config_builder.add_column(
         dd.ExpressionColumnConfig(
             name="sft_response",
-            expr="{{ agent_response }}",
+            expr="{{ agent_trajectory.conclusion }}",
         )
     )
+    # 完整轨迹序列化为字符串，供导出脚本重建多轮对话
     config_builder.add_column(
         dd.ExpressionColumnConfig(
             name="sft_trace",
-            expr="{{ agent_response__trace }}",
+            expr="{{ agent_trajectory | string }}",
         )
     )
 

@@ -31,21 +31,59 @@ SCORE_COLS = [
 ]
 
 
+def trajectory_to_messages(agent_trajectory: dict | None) -> list[dict]:
+    """把结构化轨迹重建为多轮对话消息列表。"""
+    if not agent_trajectory or "steps" not in agent_trajectory:
+        return []
+    msgs = []
+    for step in agent_trajectory["steps"]:
+        # assistant 思考 + 工具调用
+        msgs.append(
+            {
+                "from": "assistant",
+                "value": f'{step.get("reasoning", "")}\n```tool_call\n{{"tool": "{step.get("tool")}", "args": {step.get("args", "{{}}")} }}\n```',
+            }
+        )
+        # tool 返回值
+        msgs.append(
+            {
+                "from": "tool",
+                "value": step.get("result", ""),
+            }
+        )
+    return msgs
+
+
 def row_to_sharegpt(row: dict) -> dict:
     scores = [row.get(c, 0) for c in SCORE_COLS]
     avg_score = round(sum(scores) / len(scores), 2) if scores else 0.0
+
+    # 从结构化轨迹重建多轮对话
+    traj = row.get("agent_trajectory")
+    if isinstance(traj, str):
+        try:
+            traj = json.loads(traj)
+        except Exception:
+            traj = None
+
+    tool_turns = trajectory_to_messages(traj)
+    conclusion = (traj or {}).get("conclusion", row.get("sft_response", ""))
+
+    conversations = [
+        {"from": "system", "value": SYSTEM_PROMPT},
+        {"from": "human", "value": row.get("sft_instruction", "")},
+        *tool_turns,
+        {"from": "gpt", "value": conclusion},
+    ]
+
     return {
-        "conversations": [
-            {"from": "system", "value": SYSTEM_PROMPT},
-            {"from": "human", "value": row.get("sft_instruction", "")},
-            {"from": "gpt", "value": row.get("sft_response", "")},
-        ],
-        "sft_trace": row.get("sft_trace", ""),
+        "conversations": conversations,
         "metadata": {
             "primary_tool": row.get("primary_tool", ""),
             "task_pattern": row.get("task_pattern", ""),
             "domain": row.get("domain", ""),
             "difficulty": row.get("difficulty", ""),
+            "num_tool_turns": len(tool_turns) // 2,
             "avg_score": avg_score,
             **{c: row.get(c, 0) for c in SCORE_COLS},
         },

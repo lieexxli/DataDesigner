@@ -10,7 +10,18 @@ from export_sharegpt import SCORE_COLS, SYSTEM_PROMPT, row_to_sharegpt
 SAMPLE_ROW = {
     "sft_instruction": "Find all TODO comments in the Python files.",
     "sft_response": "I'll use Grep to search for TODO patterns.",
-    "sft_trace": '[{"role":"system","content":"You are Claude Code"},{"role":"user","content":"Find TODO..."},{"role":"assistant","content":"I ll use Grep..."}]',
+    "agent_trajectory": {
+        "plan": "Search for TODOs.",
+        "steps": [
+            {
+                "reasoning": "Find all TODOs.",
+                "tool": "Grep",
+                "args": {"pattern": "TODO", "path": "."},
+                "result": "src/main.py:42: # TODO: fix this\n",
+            }
+        ],
+        "conclusion": "Found 1 TODO in src/main.py line 42.",
+    },
     "primary_tool": "Grep",
     "task_pattern": "single_step",
     "domain": "Python",
@@ -28,9 +39,13 @@ def test_sharegpt_structure():
     convs = result["conversations"]
     assert convs[0]["from"] == "system"
     assert convs[1]["from"] == "human"
-    assert convs[2]["from"] == "gpt"
-    assert "TODO" in convs[1]["value"]
     assert SYSTEM_PROMPT in convs[0]["value"]
+    assert "TODO" in convs[1]["value"]
+    # 多轮：assistant tool_call → tool result → gpt conclusion
+    froms = [c["from"] for c in convs]
+    assert "assistant" in froms
+    assert "tool" in froms
+    assert convs[-1]["from"] == "gpt"
 
 
 def test_sharegpt_metadata():
@@ -38,7 +53,7 @@ def test_sharegpt_metadata():
     meta = result["metadata"]
     assert meta["primary_tool"] == "Grep"
     assert meta["avg_score"] == 3.5
-    assert "sft_trace" in result
+    assert meta["num_tool_turns"] == 1
 
 
 def test_score_cols_defined():

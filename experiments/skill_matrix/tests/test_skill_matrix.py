@@ -26,7 +26,7 @@ def test_build_config_column_names():
         "domain",
         "difficulty",
         "task_scenario",
-        "agent_response",
+        "agent_trajectory",
         "quality",
         "sft_instruction",
         "sft_response",
