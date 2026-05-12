@@ -11,28 +11,36 @@
 
 | 维度 | 取值 |
 |------|------|
-| `primary_tool` | Bash, Read, Edit, Glob, Grep, Agent |
-| `task_pattern` | single_step, two_step, multi_step, planning |
-| `domain` | Python, TypeScript, Go, general, docs, Git |
+| `primary_tool` | Bash, Read, Edit, Write, Glob, Grep, Agent, Skill, AskUserQuestion, TodoWrite, TaskCreate, TaskGet, TaskList, TaskStop, TaskUpdate, ToolSearch, EnterPlanMode, ExitPlanMode, EnterWorktree, ExitWorktree, ListMcpResourcesTool, ReadMcpResourceTool, Monitor, NotebookEdit, PowerShell, WebSearch, WebFetch, LSP |
+| `interaction_style` | direct, exploratory, plan_first, verify_after_change, delegated, research_then_apply |
+| `permission_mode` | default, acceptEdits, plan, auto, dontAsk, bypassPermissions |
+| `domain` | Python, TypeScript, general, docs, Git, machine_learning, deep_learning, llm, agent |
 | `difficulty` | easy, medium, hard |
+| `workflow_type` | bug_fix, feature_addition, refactor, test_writing, code_review, docs_update, debugging, migration |
+| `repo_context` | small_script, library, web_app, cli_tool, ml_pipeline, monorepo |
 
-笛卡尔积 **432 个格子**，每格独立生成样本，覆盖均匀。
+主覆盖矩阵是 `primary_tool × interaction_style × permission_mode × domain × difficulty` 的 **26730 个兼容格子**。
+其中 `permission_mode=plan` 会跳过 `Edit`、`Write`、`NotebookEdit` 这类需要实际改文件的主工具，避免生成目标自相矛盾。
+`workflow_type` 和 `repo_context` 作为均衡轮转的条件列加入，不扩大完整覆盖规模。
 
 ## 列流水线
 
 ```
-[Sampler × 4]  primary_tool, task_pattern, domain, difficulty
+[Seed Matrix]  primary_tool, interaction_style, permission_mode, domain, difficulty, workflow_type, repo_context
       ↓
 [LLMStructured]  task_scenario
       { task_description, code_context, expected_tools, success_criteria }
       ↓
-[LLMText + with_trace=ALL_MESSAGES]  agent_response
-      → 自动生成 agent_response__trace（完整多轮对话）
+[LLMStructured]  agent_trajectory
+      { plan, steps[{reasoning, tool, args, result}], conclusion }
       ↓
 [LLMJudge]  quality
       4 维评分：tool_appropriateness / step_efficiency / correctness / realism（各 0-4）
       ↓
-[Expression]  sft_instruction, sft_response, sft_trace, recommended_for_sft
+[Validation]  trajectory_validation
+      程序化检查工具名、主工具覆盖、交互风格步数上限和各工具 args schema
+      ↓
+[Expression]  hard_rules_passed, sft_instruction, sft_response, sft_trace, recommended_for_sft
 ```
 
 ## 文件说明
@@ -57,8 +65,8 @@ uv run skill_matrix_dataset.py --preview --num-records 2
 # 生成 100 条（写入 output/skill_matrix_dataset/）
 uv run skill_matrix_dataset.py --num-records 100 --shuffle
 
-# 生成完整矩阵（432 条）
-uv run skill_matrix_dataset.py --num-records 432
+# 生成完整兼容矩阵（26730 条）
+uv run skill_matrix_dataset.py --num-records 26730
 
 # 导出 ShareGPT 格式（过滤 avg_score >= 3.0）
 uv run export_sharegpt.py
@@ -72,17 +80,21 @@ uv run export_sharegpt.py --min-score 3.5 --output output/high_quality.jsonl
 | 列名 | 类型 | 说明 |
 |------|------|------|
 | `primary_tool` | str | 主工具 |
-| `task_pattern` | str | 任务模式 |
+| `interaction_style` | str | 交互风格 |
+| `permission_mode` | str | Claude Code 权限模式 |
 | `domain` | str | 领域/语言 |
 | `difficulty` | str | 难度 |
+| `workflow_type` | str | 工作流类型 |
+| `repo_context` | str | 仓库/项目形态 |
 | `task_scenario` | dict | 任务场景（task_description / code_context / expected_tools / success_criteria） |
-| `agent_response` | str | Agent 最终回答 |
-| `agent_response__trace` | list | 完整多轮对话（system / user / assistant 序列） |
+| `agent_trajectory` | dict | 结构化 Agent 轨迹（plan / steps / conclusion） |
+| `trajectory_validation` | dict | 程序化轨迹校验结果（is_valid / error_count / error_messages） |
 | `*_score` | int | 各维度评分（0-4） |
+| `hard_rules_passed` | bool | 主工具、预期工具和 validation 是否通过 |
 | `sft_instruction` | str | 训练指令 |
 | `sft_response` | str | 训练回答 |
 | `sft_trace` | str | 完整轨迹（JSON 字符串） |
-| `recommended_for_sft` | bool | 4 项评分均 ≥ 3 时为 True |
+| `recommended_for_sft` | bool | 硬规则通过且 4 项评分均 ≥ 3 时为 True |
 
 ## 导出格式（ShareGPT）
 
@@ -96,7 +108,8 @@ uv run export_sharegpt.py --min-score 3.5 --output output/high_quality.jsonl
   "sft_trace": "[{\"role\":\"system\",...}]",
   "metadata": {
     "primary_tool": "Grep",
-    "task_pattern": "single_step",
+    "interaction_style": "direct",
+    "permission_mode": "default",
     "domain": "Python",
     "difficulty": "easy",
     "avg_score": 3.5,

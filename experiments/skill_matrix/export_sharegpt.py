@@ -14,12 +14,16 @@ from __future__ import annotations
 import json
 from argparse import ArgumentParser
 from pathlib import Path
+from typing import Any
 
 import pandas as pd
 
 SYSTEM_PROMPT = (
     "You are Claude Code, an AI coding assistant. "
-    "You have access to tools: Bash, Read, Edit, Write, Glob, Grep, Agent. "
+    "You have access to tools: Bash, Read, Edit, Write, Glob, Grep, Agent, Skill, AskUserQuestion, "
+    "TodoWrite, TaskCreate, TaskGet, TaskList, TaskStop, TaskUpdate, ToolSearch, "
+    "EnterPlanMode, ExitPlanMode, EnterWorktree, ExitWorktree, ListMcpResourcesTool, "
+    "ReadMcpResourceTool, Monitor, NotebookEdit, PowerShell, WebSearch, WebFetch, LSP. "
     "Think step by step. Use the minimum tools necessary."
 )
 
@@ -31,17 +35,36 @@ SCORE_COLS = [
 ]
 
 
+def normalize_tool_args(args: Any) -> dict[str, Any]:
+    """Return tool args as a JSON object for stable ShareGPT export."""
+    if isinstance(args, dict):
+        return {key: value for key, value in args.items() if value is not None}
+    if isinstance(args, str):
+        try:
+            parsed = json.loads(args)
+        except json.JSONDecodeError:
+            return {"raw": args}
+        return parsed if isinstance(parsed, dict) else {"value": parsed}
+    return {"value": args}
+
+
 def trajectory_to_messages(agent_trajectory: dict | None) -> list[dict]:
     """把结构化轨迹重建为多轮对话消息列表。"""
     if not agent_trajectory or "steps" not in agent_trajectory:
         return []
     msgs = []
     for step in agent_trajectory["steps"]:
+        tool_payload = {
+            "tool": step.get("tool"),
+            "args": normalize_tool_args(step.get("args", {})),
+        }
         # assistant 思考 + 工具调用
         msgs.append(
             {
                 "from": "assistant",
-                "value": f'{step.get("reasoning", "")}\n```tool_call\n{{"tool": "{step.get("tool")}", "args": {step.get("args", "{{}}")} }}\n```',
+                "value": (
+                    f"{step.get('reasoning', '')}\n```tool_call\n{json.dumps(tool_payload, ensure_ascii=False)}\n```"
+                ),
             }
         )
         # tool 返回值
@@ -80,11 +103,17 @@ def row_to_sharegpt(row: dict) -> dict:
         "conversations": conversations,
         "metadata": {
             "primary_tool": row.get("primary_tool", ""),
-            "task_pattern": row.get("task_pattern", ""),
+            "interaction_style": row.get("interaction_style", ""),
+            "permission_mode": row.get("permission_mode", ""),
             "domain": row.get("domain", ""),
             "difficulty": row.get("difficulty", ""),
+            "workflow_type": row.get("workflow_type", ""),
+            "repo_context": row.get("repo_context", ""),
             "num_tool_turns": len(tool_turns) // 2,
             "avg_score": avg_score,
+            "hard_rules_passed": row.get("hard_rules_passed", False),
+            "primary_tool_matched": row.get("primary_tool_matched", False),
+            "expected_tools_matched": row.get("expected_tools_matched", False),
             **{c: row.get(c, 0) for c in SCORE_COLS},
         },
     }
@@ -106,8 +135,11 @@ def export(input_path: Path, output_path: Path, min_score: float = 3.0) -> int:
     df = load_dataset(input_path)
     available = [c for c in SCORE_COLS if c in df.columns]
     df["avg_score"] = df[available].mean(axis=1) if available else 0.0
+    if "hard_rules_passed" in df.columns:
+        df = df[df["hard_rules_passed"]]
     filtered = df[df["avg_score"] >= min_score]
     count = 0
+    output_path.parent.mkdir(parents=True, exist_ok=True)
     with output_path.open("w", encoding="utf-8") as out:
         for _, row in filtered.iterrows():
             out.write(json.dumps(row_to_sharegpt(row.to_dict()), ensure_ascii=False) + "\n")

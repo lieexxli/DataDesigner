@@ -50,7 +50,7 @@ def main() -> None:
     lines += [
         "## 汇总",
         "",
-        "| # | 工具/模式/领域/难度 | 任务（截断） | 步骤链 | T/S/C/R | 推荐 |",
+        "| # | 工具/交互/权限/领域/难度 | 任务（截断） | 步骤链 | T/S/C/R | 推荐 |",
         "|---|---|---|---|:---:|:---:|",
     ]
     for i, row in df.iterrows():
@@ -63,7 +63,7 @@ def main() -> None:
         )
         ok = "✅" if row.recommended_for_sft else "❌"
         task = trunc(ts.get("task_description", ""), 55).replace("|", "｜")
-        matrix = f"{row.primary_tool}/{row.task_pattern}/{row.domain}/{row.difficulty}"
+        matrix = f"{row.primary_tool}/{row.interaction_style}/{row.permission_mode}/{row.domain}/{row.difficulty}"
         lines.append(f"| {i + 1} | {matrix} | {task} | {tool_chain} | {scores} | {ok} |")
 
     lines += ["", "---", ""]
@@ -74,7 +74,9 @@ def main() -> None:
         traj = row.agent_trajectory if isinstance(row.agent_trajectory, dict) else {}
         steps = traj.get("steps", [])
         ok_label = "✅ 推荐" if row.recommended_for_sft else "❌ 未推荐"
-        matrix = f"{row.primary_tool} / {row.task_pattern} / {row.domain} / {row.difficulty}"
+        matrix = (
+            f"{row.primary_tool} / {row.interaction_style} / {row.permission_mode} / {row.domain} / {row.difficulty}"
+        )
         scores = (
             f"tool={row.tool_appropriateness_score}  "
             f"step={row.step_efficiency_score}  "

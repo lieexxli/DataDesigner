@@ -396,13 +396,16 @@ PREDEFINED_PROVIDERS_MODEL_MAP = {
     },
     OPENROUTER_PROVIDER_NAME: {
         "text": {
-            "model": "nvidia/nemotron-3-nano-30b-a3b",
-            "inference_parameters": NEMOTRON_3_NANO_30B_A3B_INFERENCE_PARAMS,
+            "model": "google/gemini-3-flash-preview",
+            "inference_parameters": DEFAULT_TEXT_INFERENCE_PARAMS,
         },
-        "reasoning": {"model": "openai/gpt-oss-20b", "inference_parameters": DEFAULT_REASONING_INFERENCE_PARAMS},
+        "reasoning": {
+            "model": "google/gemini-3-flash-preview",
+            "inference_parameters": DEFAULT_REASONING_INFERENCE_PARAMS,
+        },
         "vision": {
-            "model": "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
-            "inference_parameters": NEMOTRON_3_NANO_OMNI_30B_A3B_REASONING_INFERENCE_PARAMS,
+            "model": "google/gemini-3-flash-preview",
+            "inference_parameters": DEFAULT_VISION_INFERENCE_PARAMS,
         },
         "embedding": {
             "model": "openai/text-embedding-3-large",
