@@ -31,6 +31,19 @@ DIFFICULTIES = ["easy", "medium", "hard"]
 MODEL_NAME = "MiniMax-M2.7"
 DEFAULT_ALIAS = "minimax-text"
 
+# ── 语言指令 ──────────────────────────────────────────────────────────────────
+
+LANGUAGE_INSTRUCTIONS: dict[str, str] = {
+    "en": "",  # 默认英文，不追加任何指令
+    "zh": (
+        "\nLANGUAGE REQUIREMENT: Write ALL natural-language text in Simplified Chinese (简体中文). "
+        "This applies to: task_description, code_context descriptions, reasoning, result explanations, "
+        "plan, conclusion, and success_criteria. "
+        "Keep English-only for: code snippets, file paths, variable names, shell commands, "
+        "tool args, URLs, error messages, and log output."
+    ),
+}
+
 # ── Pydantic Schema ───────────────────────────────────────────────────────────
 
 
@@ -302,9 +315,13 @@ JUDGE_SCORES = [
 def build_config(
     model_alias: str = DEFAULT_ALIAS,
     sampling_strategy: dd.SamplingStrategy = dd.SamplingStrategy.SHUFFLE,
+    language: str = "en",
 ) -> dd.DataDesignerConfigBuilder:
     config_builder = dd.DataDesignerConfigBuilder()
     # 使用内置 minimax-text 别名，DataDesignerConfigBuilder 已预配置
+    lang_note = LANGUAGE_INSTRUCTIONS.get(language, "")
+    scenario_sys = SCENARIO_SYSTEM_PROMPT + lang_note
+    agent_sys = AGENT_SYSTEM_PROMPT + lang_note
 
     # 1. 技能矩阵 Sampler 列
     config_builder.add_column(
@@ -342,7 +359,7 @@ def build_config(
             name="task_scenario",
             model_alias=model_alias,
             output_format=TaskScenario,
-            system_prompt=SCENARIO_SYSTEM_PROMPT,
+            system_prompt=scenario_sys,
             prompt=SCENARIO_PROMPT,
         )
     )
@@ -353,7 +370,7 @@ def build_config(
             name="agent_trajectory",
             model_alias=model_alias,
             output_format=AgentTrajectory,
-            system_prompt=AGENT_SYSTEM_PROMPT,
+            system_prompt=agent_sys,
             prompt=AGENT_PROMPT,
         )
     )
@@ -428,13 +445,19 @@ def build_arg_parser() -> ArgumentParser:
     p.add_argument("--dataset-name", default="claude_code_skill_matrix")
     p.add_argument("--preview", action="store_true")
     p.add_argument("--shuffle", action="store_true")
+    p.add_argument(
+        "--language",
+        choices=["en", "zh"],
+        default="en",
+        help="Output language: en (default) or zh (Simplified Chinese)",
+    )
     return p
 
 
 def main() -> None:
     args = build_arg_parser().parse_args()
     sampling = dd.SamplingStrategy.SHUFFLE if args.shuffle else dd.SamplingStrategy.ORDERED
-    config = build_config(model_alias=args.model_alias, sampling_strategy=sampling)
+    config = build_config(model_alias=args.model_alias, sampling_strategy=sampling, language=args.language)
     designer = DataDesigner(artifact_path=args.artifact_path)
 
     if args.preview:
