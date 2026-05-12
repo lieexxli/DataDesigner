@@ -36,7 +36,6 @@ def test_matrix_dimensions():
         "Agent",
         "Skill",
         "AskUserQuestion",
-        "TodoWrite",
         "TaskCreate",
         "TaskGet",
         "TaskList",
@@ -55,6 +54,9 @@ def test_matrix_dimensions():
         "WebSearch",
         "WebFetch",
         "LSP",
+        "CronCreate",
+        "CronDelete",
+        "CronList",
     }
     assert set(INTERACTION_STYLES) == {
         "direct",
@@ -77,7 +79,7 @@ def test_matrix_dimensions():
         "agent",
     }
     assert set(DIFFICULTIES) == {"easy", "medium", "hard"}
-    assert MATRIX_SIZE == 26730
+    assert MATRIX_SIZE == 28674
     assert set(WORKFLOW_TYPES) == {
         "bug_fix",
         "feature_addition",

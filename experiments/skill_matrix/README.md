@@ -11,7 +11,7 @@
 
 | 维度 | 取值 |
 |------|------|
-| `primary_tool` | Bash, Read, Edit, Write, Glob, Grep, Agent, Skill, AskUserQuestion, TodoWrite, TaskCreate, TaskGet, TaskList, TaskStop, TaskUpdate, ToolSearch, EnterPlanMode, ExitPlanMode, EnterWorktree, ExitWorktree, ListMcpResourcesTool, ReadMcpResourceTool, Monitor, NotebookEdit, PowerShell, WebSearch, WebFetch, LSP |
+| `primary_tool` | Bash, Read, Edit, Write, Glob, Grep, Agent, Skill, AskUserQuestion, TaskCreate, TaskGet, TaskList, TaskStop, TaskUpdate, ToolSearch, EnterPlanMode, ExitPlanMode, EnterWorktree, ExitWorktree, ListMcpResourcesTool, ReadMcpResourceTool, Monitor, NotebookEdit, PowerShell, WebSearch, WebFetch, LSP, CronCreate, CronDelete, CronList |
 | `interaction_style` | direct, exploratory, plan_first, verify_after_change, delegated, research_then_apply |
 | `permission_mode` | default, acceptEdits, plan, auto, dontAsk, bypassPermissions |
 | `domain` | Python, TypeScript, general, docs, Git, machine_learning, deep_learning, llm, agent |
@@ -19,8 +19,9 @@
 | `workflow_type` | bug_fix, feature_addition, refactor, test_writing, code_review, docs_update, debugging, migration |
 | `repo_context` | small_script, library, web_app, cli_tool, ml_pipeline, monorepo |
 
-主覆盖矩阵是 `primary_tool × interaction_style × permission_mode × domain × difficulty` 的 **26730 个兼容格子**。
+主覆盖矩阵是 `primary_tool × interaction_style × permission_mode × domain × difficulty` 的兼容格子（共 30 个主工具）。
 其中 `permission_mode=plan` 会跳过 `Edit`、`Write`、`NotebookEdit` 这类需要实际改文件的主工具，避免生成目标自相矛盾。
+`TodoWrite` 已移除（仅适用于非交互式 / Agent SDK headless 模式，交互式会话使用 Task* 系列）。
 `workflow_type` 和 `repo_context` 作为均衡轮转的条件列加入，不扩大完整覆盖规模。
 
 ## 列流水线

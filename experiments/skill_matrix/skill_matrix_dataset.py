@@ -38,7 +38,6 @@ TOOLS = [
     "Agent",
     "Skill",
     "AskUserQuestion",
-    "TodoWrite",
     "TaskCreate",
     "TaskGet",
     "TaskList",
@@ -57,6 +56,9 @@ TOOLS = [
     "WebSearch",
     "WebFetch",
     "LSP",
+    "CronCreate",
+    "CronDelete",
+    "CronList",
 ]
 INTERACTION_STYLES = [
     "direct",
@@ -123,8 +125,7 @@ TOOL_REQUIRED_ARGS: dict[str, set[str]] = {
     "Grep": {"pattern"},
     "Agent": {"prompt"},
     "Skill": {"skill"},
-    "AskUserQuestion": {"question", "choices"},
-    "TodoWrite": {"todos"},
+    "AskUserQuestion": {"questions"},
     "TaskCreate": {"title", "details"},
     "TaskGet": {"task_id"},
     "TaskList": set(),
@@ -143,6 +144,9 @@ TOOL_REQUIRED_ARGS: dict[str, set[str]] = {
     "WebSearch": {"query"},
     "WebFetch": {"url"},
     "LSP": {"operation"},
+    "CronCreate": {"prompt"},
+    "CronDelete": {"task_id"},
+    "CronList": set(),
 }
 
 TOOL_SIGNATURES = "\n".join(
@@ -193,13 +197,6 @@ class TaskScenario(BaseModel):
     )
 
 
-class TodoItem(BaseModel):
-    content: str | None = None
-    status: str | None = None
-    id: str | None = None
-    active_form: str | None = None
-
-
 class ToolArgs(BaseModel):
     command: str | None = None
     description: str | None = None
@@ -210,10 +207,9 @@ class ToolArgs(BaseModel):
     pattern: str | None = None
     path: str | None = None
     prompt: str | None = None
+    subagent_type: str | None = None
     skill: str | None = None
-    question: str | None = None
-    choices: list[str] | None = None
-    todos: list[TodoItem] | None = None
+    questions: list[Any] | None = None
     title: str | None = None
     details: str | None = None
     dependencies: list[str] | None = None
@@ -387,10 +383,8 @@ def _validate_step(index: int, step: dict[str, Any], errors: list[str]) -> None:
     if missing_args:
         errors.append(f"step {index} {tool} args missing required keys: {', '.join(missing_args)}")
 
-    if tool == "AskUserQuestion" and not isinstance(args.get("choices"), list):
-        errors.append(f"step {index} AskUserQuestion choices must be a list")
-    if tool == "TodoWrite" and not isinstance(args.get("todos"), list):
-        errors.append(f"step {index} TodoWrite todos must be a list")
+    if tool == "AskUserQuestion" and not isinstance(args.get("questions"), list):
+        errors.append(f"step {index} AskUserQuestion questions must be a list")
 
 
 def _normalize_step_args(args: Any) -> dict[str, Any] | None:
@@ -511,12 +505,14 @@ SPECIAL RULE for LSP tasks:
 - task_description: "find all callers of X", "jump to definition of Y", "list type errors in Z", "show implementations of interface W".
 - success_criteria: agent navigates the code correctly using LSP results.
 
-{% elif primary_tool == "TodoWrite" %}
-SPECIAL RULE for TodoWrite tasks:
-- The task requires tracking a small checklist before doing work or presenting a plan.
-- code_context should show enough project context to justify a todo list.
-- expected_tools must start with TodoWrite.
-- success_criteria should mention the todo list being accurate and updated, not just final code.
+{% elif primary_tool in ["CronCreate", "CronDelete", "CronList"] %}
+SPECIAL RULE for Cron tasks:
+- CronCreate: task requires scheduling a recurring or one-shot prompt (e.g. "poll CI every 5 minutes", "notify me when the deploy finishes", "run linter after each save").
+- CronDelete: task requires canceling an existing scheduled task by its ID.
+- CronList: task requires inspecting what scheduled tasks are currently active in the session.
+- code_context should show a realistic reason for the schedule: a long-running job, periodic health check, or deferred action.
+- expected_tools must start with {{ primary_tool }}.
+- success_criteria should mention the task being correctly scheduled, canceled, or listed.
 
 {% elif primary_tool == "TaskCreate" %}
 SPECIAL RULE for TaskCreate tasks:
@@ -598,6 +594,7 @@ SPECIAL RULE for AskUserQuestion tasks:
 - code_context should show the ambiguous requirements and 2-3 reasonable choices.
 - expected_tools must start with AskUserQuestion.
 - success_criteria should mention that the agent asks a concise clarifying question before proceeding.
+- questions arg is a list of question objects, each with: question (str), header (≤12 chars), options (list of {label, description}), multiSelect (bool). Example: questions=[{"question": "Which database?", "header": "DB choice", "options": [{"label": "PostgreSQL", "description": "Full ACID, complex queries"}, {"label": "SQLite", "description": "Embedded, zero config"}], "multiSelect": false}]
 
 {% elif primary_tool == "ToolSearch" %}
 SPECIAL RULE for ToolSearch tasks:
@@ -637,10 +634,9 @@ Available tools:
 - Write(file_path, content): create a new file or overwrite an existing one
 - Glob(pattern): find files matching a glob pattern
 - Grep(pattern, path): search file contents with regex
-- Agent(prompt): delegate a subtask to a subagent
+- Agent(prompt, subagent_type): delegate a subtask to a subagent; subagent_type can be 'Explore' (codebase exploration), 'Plan' (architecture/design), or omit for general purpose
 - Skill(skill, args): invoke a reusable workflow packaged as a Claude Code skill
-- AskUserQuestion(question, choices): ask the user a concise multiple-choice clarification
-- TodoWrite(todos): create or update the session checklist with concise task statuses
+- AskUserQuestion(questions): ask the user 1-4 structured multiple-choice questions; each question has a header (≤12 chars), options list (2-4 items with label+description), and optional multiSelect flag
 - TaskCreate(title, details, dependencies): create persistent task-list entries
 - TaskGet(task_id): retrieve full details for a specific task
 - TaskList(): list the current session task list
@@ -659,6 +655,9 @@ Available tools:
 - WebSearch(query): search the web; returns titles and URLs of relevant results
 - WebFetch(url, prompt): fetch a specific URL and extract information from it
 - LSP(operation, ...): code intelligence — find_references(symbol, file), go_to_definition(symbol, file), get_type_errors(file), list_symbols(file)
+- CronCreate(prompt): schedule a recurring or one-shot prompt within the current session (e.g. "check CI status every 5 minutes")
+- CronDelete(task_id): cancel a scheduled task by ID
+- CronList(): list all scheduled tasks in the session
 
 Rules for filling the trajectory:
 - Include at least one step whose `tool` exactly equals the primary tool from the task.
@@ -676,8 +675,7 @@ Rules for filling the trajectory:
   - Edit → "File updated successfully."
   - Write → "File created successfully." followed by a brief summary of what was written.
   - Skill → paste the skill name, inputs, and concise workflow result.
-  - AskUserQuestion → paste the question, choices, and simulated user selection.
-  - TodoWrite → paste a concise checklist with pending/in_progress/completed statuses.
+  - AskUserQuestion → paste the question text, options, and simulated user selection (include the selected label).
   - TaskCreate → paste created task IDs, titles, statuses, and dependencies.
   - TaskGet → paste full task details including id, status, title, and notes.
   - TaskList → paste a compact list of existing tasks with IDs and statuses.
@@ -693,6 +691,9 @@ Rules for filling the trajectory:
   - WebSearch → paste 3-5 realistic search results with titles and URLs.
   - WebFetch → paste key extracted content from the page (relevant paragraphs, 10-20 lines).
   - LSP → paste realistic symbol locations, reference list, or type error messages.
+  - CronCreate → paste the scheduled task ID, schedule expression, and confirmation.
+  - CronDelete → paste the canceled task ID and confirmation.
+  - CronList → paste a compact table of scheduled tasks with IDs, schedules, and next-run times.
 - Use the minimum steps needed. No redundant calls.
 - In plan mode, steps should gather context or update task/planning state; conclusion is the plan document.
 """
