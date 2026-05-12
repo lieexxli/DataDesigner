@@ -378,6 +378,13 @@ def _validate_agent_trajectory_row(row: dict[str, Any]) -> list[str]:
     if primary_tool not in step_tools:
         errors.append("agent_trajectory.steps must include primary_tool")
 
+    # plan_first 只能收集上下文，不能做实际修改
+    MUTATING_TOOLS = {"Edit", "Write", "NotebookEdit"}
+    if interaction_style == "plan_first":
+        mutating_used = [t for t in step_tools if t in MUTATING_TOOLS]
+        if mutating_used:
+            errors.append(f"plan_first trajectories must not use mutating tools: {', '.join(mutating_used)}")
+
     for index, step in enumerate(steps, start=1):
         if not isinstance(step, dict):
             errors.append(f"step {index} must be a dict")
@@ -521,6 +528,7 @@ Tool-specific constraints for code_context:
 - Write: the target file must NOT exist yet; show surrounding project structure.
 - WebFetch: code_context must include the actual URL to fetch.
 - AskUserQuestion: show ambiguous requirements with 2-3 reasonable choices; task must have genuine ambiguity.
+- ToolSearch: the task must require discovering or loading a Claude Code built-in deferred tool (e.g. WebSearch, CronCreate, NotebookEdit) — NOT searching external libraries or the web.
 - All others: code_context must contain actual code/output (10-30 lines), not placeholders.
 
 {% if permission_mode == "plan" or interaction_style == "plan_first" %}
