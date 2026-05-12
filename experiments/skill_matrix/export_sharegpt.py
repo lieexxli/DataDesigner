@@ -1,0 +1,96 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+"""将 DataDesigner 输出转换为 ShareGPT 格式 JSONL。
+
+兼容 LLaMA-Factory、Axolotl 等主流 SFT 框架。
+
+Run:
+    uv run export_sharegpt.py
+    uv run export_sharegpt.py --input output/skill_matrix_dataset --min-score 3.0
+"""
+
+from __future__ import annotations
+
+import json
+from argparse import ArgumentParser
+from pathlib import Path
+
+import pandas as pd
+
+SYSTEM_PROMPT = (
+    "You are Claude Code, an AI coding assistant. "
+    "You have access to tools: Bash, Read, Edit, Write, Glob, Grep, Agent. "
+    "Think step by step. Use the minimum tools necessary."
+)
+
+SCORE_COLS = [
+    "tool_appropriateness_score",
+    "step_efficiency_score",
+    "correctness_score",
+    "realism_score",
+]
+
+
+def row_to_sharegpt(row: dict) -> dict:
+    scores = [row.get(c, 0) for c in SCORE_COLS]
+    avg_score = round(sum(scores) / len(scores), 2) if scores else 0.0
+    return {
+        "conversations": [
+            {"from": "system", "value": SYSTEM_PROMPT},
+            {"from": "human", "value": row.get("sft_instruction", "")},
+            {"from": "gpt", "value": row.get("sft_response", "")},
+        ],
+        "sft_trace": row.get("sft_trace", ""),
+        "metadata": {
+            "primary_tool": row.get("primary_tool", ""),
+            "task_pattern": row.get("task_pattern", ""),
+            "domain": row.get("domain", ""),
+            "difficulty": row.get("difficulty", ""),
+            "avg_score": avg_score,
+            **{c: row.get(c, 0) for c in SCORE_COLS},
+        },
+    }
+
+
+def load_dataset(input_path: Path) -> pd.DataFrame:
+    if input_path.is_dir():
+        parquets = sorted(input_path.rglob("*.parquet"))
+        if parquets:
+            return pd.read_parquet(parquets[-1])
+        jsonls = sorted(input_path.rglob("*.jsonl"))
+        return pd.read_json(jsonls[-1], lines=True)
+    if str(input_path).endswith(".parquet"):
+        return pd.read_parquet(input_path)
+    return pd.read_json(input_path, lines=True)
+
+
+def export(input_path: Path, output_path: Path, min_score: float = 3.0) -> int:
+    df = load_dataset(input_path)
+    available = [c for c in SCORE_COLS if c in df.columns]
+    df["avg_score"] = df[available].mean(axis=1) if available else 0.0
+    filtered = df[df["avg_score"] >= min_score]
+    count = 0
+    with output_path.open("w", encoding="utf-8") as out:
+        for _, row in filtered.iterrows():
+            out.write(json.dumps(row_to_sharegpt(row.to_dict()), ensure_ascii=False) + "\n")
+            count += 1
+    return count
+
+
+def main() -> None:
+    p = ArgumentParser()
+    p.add_argument("--input", default="output/skill_matrix_dataset", type=Path)
+    p.add_argument("--output", default="output/agent_sft_sharegpt.jsonl", type=Path)
+    p.add_argument("--min-score", type=float, default=3.0)
+    args = p.parse_args()
+
+    n = export(args.input, args.output, args.min_score)
+    print(f"导出 {n} 条 → {args.output}")
+    with args.output.open(encoding="utf-8") as f:
+        first = f.readline()
+    if first:
+        print(json.dumps(json.loads(first), indent=2, ensure_ascii=False)[:600])
+
+
+if __name__ == "__main__":
+    main()
