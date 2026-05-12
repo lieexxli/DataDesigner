@@ -109,12 +109,57 @@ MATRIX_COLUMNS = [
     "repo_context",
 ]
 PLAN_INCOMPATIBLE_PRIMARY_TOOLS = {"Edit", "Write", "NotebookEdit"}
+# 唯一格子数（不含权重）
 MATRIX_SIZE = len(TOOLS) * len(INTERACTION_STYLES) * len(PERMISSION_MODES) * len(DOMAINS) * len(DIFFICULTIES) - len(
     PLAN_INCOMPATIBLE_PRIMARY_TOOLS
 ) * len(INTERACTION_STYLES) * len(DOMAINS) * len(DIFFICULTIES)
 
 MODEL_NAME = "MiniMax-M2.7"
 DEFAULT_ALIAS = "minimax-text"
+JUDGE_DEFAULT_ALIAS = "minimax-text"
+
+# 工具使用频率权重（基于真实 Claude Code 会话中各工具的调用比例）
+# 高频工具生成更多样本，低频工具保留最小覆盖
+TOOL_WEIGHTS: dict[str, int] = {
+    "Bash": 5,
+    "Read": 5,
+    "Edit": 4,
+    "Grep": 4,
+    "Glob": 3,
+    "Write": 3,
+    "Agent": 3,
+    "WebSearch": 3,
+    "WebFetch": 3,
+    "Skill": 2,
+    "AskUserQuestion": 2,
+    "TaskCreate": 2,
+    "TaskUpdate": 2,
+    "TaskList": 2,
+    "ToolSearch": 2,
+    "LSP": 2,
+    "TaskGet": 1,
+    "TaskStop": 1,
+    "EnterPlanMode": 1,
+    "ExitPlanMode": 1,
+    "EnterWorktree": 1,
+    "ExitWorktree": 1,
+    "CronCreate": 1,
+    "CronDelete": 1,
+    "CronList": 1,
+    "NotebookEdit": 1,
+    "PowerShell": 1,
+    "Monitor": 1,
+    "ListMcpResourcesTool": 1,
+    "ReadMcpResourceTool": 1,
+}
+
+_BASE_ROWS_PER_TOOL = len(INTERACTION_STYLES) * len(PERMISSION_MODES) * len(DOMAINS) * len(DIFFICULTIES)
+_PLAN_DEDUCTION = len(INTERACTION_STYLES) * len(DOMAINS) * len(DIFFICULTIES)
+# 加权后 seed dataframe 的实际行数
+WEIGHTED_MATRIX_SIZE = sum(
+    TOOL_WEIGHTS.get(t, 1) * (_BASE_ROWS_PER_TOOL - (_PLAN_DEDUCTION if t in PLAN_INCOMPATIBLE_PRIMARY_TOOLS else 0))
+    for t in TOOLS
+)
 
 TOOL_REQUIRED_ARGS: dict[str, set[str]] = {
     "Bash": {"command"},
@@ -791,6 +836,7 @@ JUDGE_SCORES = [
 
 def build_config(
     model_alias: str = DEFAULT_ALIAS,
+    judge_model_alias: str = JUDGE_DEFAULT_ALIAS,
     sampling_strategy: dd.SamplingStrategy = dd.SamplingStrategy.SHUFFLE,
     language: str = "en",
 ) -> dd.DataDesignerConfigBuilder:
@@ -828,11 +874,11 @@ def build_config(
         )
     )
 
-    # 4. 质量评分
+    # 4. 质量评分（独立模型评判，避免自评偏差）
     config_builder.add_column(
         dd.LLMJudgeColumnConfig(
             name="quality",
-            model_alias=model_alias,
+            model_alias=judge_model_alias,
             system_prompt=JUDGE_SYSTEM_PROMPT,
             prompt=JUDGE_PROMPT,
             scores=JUDGE_SCORES,
@@ -958,7 +1004,11 @@ def build_config(
 
 
 def build_skill_matrix_dataframe() -> pd.DataFrame:
-    """Return the deterministic skill matrix as a seed dataset."""
+    """Return the frequency-weighted skill matrix as a seed dataset.
+
+    High-frequency tools (Bash, Read, Edit, Grep) are replicated proportionally
+    so the sampler naturally produces a realistic tool distribution.
+    """
     rows = []
     base_columns = ["primary_tool", "interaction_style", "permission_mode", "domain", "difficulty"]
     for index, values in enumerate(product(TOOLS, INTERACTION_STYLES, PERMISSION_MODES, DOMAINS, DIFFICULTIES)):
@@ -968,7 +1018,16 @@ def build_skill_matrix_dataframe() -> pd.DataFrame:
         row["workflow_type"] = WORKFLOW_TYPES[index % len(WORKFLOW_TYPES)]
         row["repo_context"] = REPO_CONTEXTS[(index // len(WORKFLOW_TYPES)) % len(REPO_CONTEXTS)]
         rows.append(row)
-    return pd.DataFrame(rows, columns=MATRIX_COLUMNS)
+    base_df = pd.DataFrame(rows, columns=MATRIX_COLUMNS)
+    # 按工具权重复制行，权重为 1 的工具保持原样
+    weighted = pd.concat(
+        [
+            base_df[base_df["primary_tool"] == tool].pipe(lambda df: pd.concat([df] * TOOL_WEIGHTS.get(tool, 1)))
+            for tool in TOOLS
+        ],
+        ignore_index=True,
+    )
+    return weighted
 
 
 # ── CLI ───────────────────────────────────────────────────────────────────────
@@ -977,6 +1036,12 @@ def build_skill_matrix_dataframe() -> pd.DataFrame:
 def build_arg_parser() -> ArgumentParser:
     p = ArgumentParser(description="Generate Claude Code skill matrix SFT dataset.")
     p.add_argument("--model-alias", default=DEFAULT_ALIAS)
+    p.add_argument(
+        "--judge-model-alias",
+        default=JUDGE_DEFAULT_ALIAS,
+        help="Model alias for quality scoring (default: same as --model-alias). "
+        "Set to a different model (e.g. dashscope, deepseek, ark) to avoid self-evaluation bias.",
+    )
     p.add_argument("--num-records", type=int, default=10)
     p.add_argument("--artifact-path", default="output/skill_matrix_dataset")
     p.add_argument("--dataset-name", default="claude_code_skill_matrix")
@@ -994,7 +1059,12 @@ def build_arg_parser() -> ArgumentParser:
 def main() -> None:
     args = build_arg_parser().parse_args()
     sampling = dd.SamplingStrategy.SHUFFLE if args.shuffle else dd.SamplingStrategy.ORDERED
-    config = build_config(model_alias=args.model_alias, sampling_strategy=sampling, language=args.language)
+    config = build_config(
+        model_alias=args.model_alias,
+        judge_model_alias=args.judge_model_alias,
+        sampling_strategy=sampling,
+        language=args.language,
+    )
     designer = DataDesigner(artifact_path=args.artifact_path)
 
     if args.preview:

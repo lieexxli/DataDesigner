@@ -16,6 +16,7 @@ from skill_matrix_dataset import (
     PLAN_INCOMPATIBLE_PRIMARY_TOOLS,
     REPO_CONTEXTS,
     TOOLS,
+    WEIGHTED_MATRIX_SIZE,
     WORKFLOW_TYPES,
     build_config,
     build_skill_matrix_dataframe,
@@ -96,7 +97,8 @@ def test_matrix_dimensions():
 def test_skill_matrix_dataframe_is_compatible_skill_matrix():
     df = build_skill_matrix_dataframe()
     assert list(df.columns) == MATRIX_COLUMNS
-    assert len(df) == MATRIX_SIZE
+    # 加权后行数 > 唯一格子数
+    assert len(df) == WEIGHTED_MATRIX_SIZE
     assert df[MATRIX_COLUMNS].drop_duplicates().shape[0] == MATRIX_SIZE
     assert not ((df["permission_mode"] == "plan") & df["primary_tool"].isin(PLAN_INCOMPATIBLE_PRIMARY_TOOLS)).any()
 
@@ -146,7 +148,7 @@ def test_build_config_uses_seed_matrix():
     assert seed_config is not None
     assert seed_config.sampling_strategy == dd.SamplingStrategy.ORDERED
     assert isinstance(seed_config.source, dd.DataFrameSeedSource)
-    assert len(seed_config.source.df) == MATRIX_SIZE
+    assert len(seed_config.source.df) == WEIGHTED_MATRIX_SIZE
 
 
 def test_validate_agent_trajectory_records_accepts_valid_row():
