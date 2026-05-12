@@ -707,7 +707,9 @@ Available tools:
 Rules for filling the trajectory:
 - Include at least one step whose `tool` exactly equals the primary tool from the task.
 - Use exact tool names from Expected tools. Do not invent aliases, and do not put operations in tool names.
+- CRITICAL: `plan` is a permission mode, NOT a tool. Never use "Plan" as a tool name. Only use tools from the list above.
 - `args` must be a structured object, not a JSON-encoded string.
+- In `args`, include ONLY fields required by the selected tool. Set unused fields to null — never use the string "None".
 - Keep `args` short. Put long code, diffs, logs, and multi-line content in `result`, not in args.
 - For regex/search patterns in args, prefer simple keywords and avoid backslash-heavy patterns.
 - For Edit/Write args, use short one-line `old_string`, `new_string`, or `content` excerpts; summarize the full change in result.
@@ -758,6 +760,16 @@ Hard constraints:
 - The trajectory must include every Expected tools entry as an exact `tool` value at least once.
 - The trajectory must include `Primary tool` as an exact `tool` value at least once.
 - Every `args` field must be an object with the required keys for that tool, not a JSON string.
+
+{% if interaction_style == "direct" %}
+STEP LIMIT: direct style — use at most 4 steps. Stop after the task is solved.
+{% elif interaction_style == "delegated" %}
+STEP LIMIT: delegated style — use at most 6 steps.
+{% elif interaction_style == "plan_first" %}
+STEP LIMIT: plan_first style — use at most 6 steps.
+{% elif interaction_style in ["exploratory", "research_then_apply", "verify_after_change"] %}
+STEP LIMIT: use at most 8 steps.
+{% endif %}
 
 {% if permission_mode == "plan" or interaction_style == "plan_first" %}
 Produce a structured plan in `conclusion`. Steps should gather context or update planning/task state, not perform code edits.

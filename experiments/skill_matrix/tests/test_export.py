@@ -83,7 +83,6 @@ def test_system_prompt_lists_all_matrix_tools():
         "Agent",
         "Skill",
         "AskUserQuestion",
-        "TodoWrite",
         "TaskCreate",
         "TaskGet",
         "TaskList",
@@ -102,6 +101,9 @@ def test_system_prompt_lists_all_matrix_tools():
         "WebSearch",
         "WebFetch",
         "LSP",
+        "CronCreate",
+        "CronDelete",
+        "CronList",
     ]:
         assert tool in SYSTEM_PROMPT
 

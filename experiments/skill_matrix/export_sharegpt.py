@@ -56,10 +56,22 @@ def _to_json_safe(obj: Any) -> Any:
     return obj
 
 
+def _is_empty(value: Any) -> bool:
+    if value is None:
+        return True
+    if isinstance(value, str) and value in ("None", ""):
+        return True
+    if isinstance(value, float):
+        import math
+
+        return math.isnan(value)
+    return False
+
+
 def normalize_tool_args(args: Any) -> dict[str, Any]:
     """Return tool args as a JSON object for stable ShareGPT export."""
     if isinstance(args, dict):
-        return _to_json_safe({key: value for key, value in args.items() if value is not None})
+        return _to_json_safe({key: value for key, value in args.items() if not _is_empty(value)})
     if isinstance(args, str):
         try:
             parsed = json.loads(args)
