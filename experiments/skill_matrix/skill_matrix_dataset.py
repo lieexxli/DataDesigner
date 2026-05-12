@@ -145,7 +145,9 @@ SPECIAL RULE for planning tasks:
 {% elif task_pattern == "two_step" %}
 - expected_tools: exactly 2 tools (e.g. Grep then Edit).
 {% elif task_pattern == "multi_step" %}
-- expected_tools: 3-5 tools across multiple files.
+- expected_tools: 3-5 tools, each serving a DIFFERENT purpose (e.g. Glob→Read→Edit→Bash, not Read+Edit repeated per file).
+- AVOID tasks like "update every file" or "rename X in all files" — these generate one tool call per file and blow up step count.
+- Good multi_step: explore → understand → modify → verify (different operations).
 {% endif %}
 """
 
