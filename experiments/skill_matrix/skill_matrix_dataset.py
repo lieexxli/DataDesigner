@@ -516,156 +516,21 @@ Rules:
     ml_pipeline: data loading, train/eval jobs, metrics, artifacts.
     monorepo: multiple packages or apps with shared tooling.
 
-{% if primary_tool == "Read" %}
-SPECIAL RULE for Read tasks:
-- code_context must show ONLY the file tree / directory listing with file names and brief descriptions.
-  Example: "src/auth/middleware.py (120 lines) — JWT validation logic"
-- Never reveal actual file content in code_context — the agent must Read to discover it.
-
-{% elif primary_tool == "Write" %}
-SPECIAL RULE for Write tasks:
-- The task is to CREATE a new file that does not yet exist.
-- code_context should show the surrounding project structure or interface/type definitions the new file must conform to.
-- task_description must make clear what the new file should contain (e.g. "create a new module", "add a config file", "write a test suite for X").
-- success_criteria: the new file exists and is correct.
-
-{% elif primary_tool == "WebSearch" %}
-SPECIAL RULE for WebSearch tasks:
-- The task requires finding external information (library docs, best practices, API specs, error solutions).
-- code_context should show the code or error that prompted the search — NOT the search results.
-- task_description: "search for X" or "find how to Y" — the answer is not in the codebase.
-- success_criteria: agent finds and applies the correct information from search.
-
-{% elif primary_tool == "WebFetch" %}
-SPECIAL RULE for WebFetch tasks:
-- The task requires reading a specific URL (a changelog, an API spec, a GitHub issue, an RFC).
-- code_context must include the actual URL to fetch (e.g. https://docs.example.com/api or a GitHub URL).
-- task_description: "read this URL and extract X" or "fetch the changelog at <url> and summarise breaking changes".
-- success_criteria: agent extracts the correct information from the page.
-
-{% elif primary_tool == "LSP" %}
-SPECIAL RULE for LSP tasks:
-- The task uses code-intelligence operations: find references, jump to definition, list type errors, trace a call hierarchy.
-- code_context must show real code with named symbols the LSP query targets (function names, class names, interfaces).
-- task_description: "find all callers of X", "jump to definition of Y", "list type errors in Z", "show implementations of interface W".
-- success_criteria: agent navigates the code correctly using LSP results.
-
-{% elif primary_tool in ["CronCreate", "CronDelete", "CronList"] %}
-SPECIAL RULE for Cron tasks:
-- CronCreate: task requires scheduling a recurring or one-shot prompt (e.g. "poll CI every 5 minutes", "notify me when the deploy finishes", "run linter after each save").
-- CronDelete: task requires canceling an existing scheduled task by its ID.
-- CronList: task requires inspecting what scheduled tasks are currently active in the session.
-- code_context should show a realistic reason for the schedule: a long-running job, periodic health check, or deferred action.
-- expected_tools must start with {{ primary_tool }}.
-- success_criteria should mention the task being correctly scheduled, canceled, or listed.
-
-{% elif primary_tool == "TaskCreate" %}
-SPECIAL RULE for TaskCreate tasks:
-- The task requires creating persistent task-list entries for a multi-step implementation or review.
-- code_context should show project context and enough work items to justify task tracking.
-- expected_tools must start with TaskCreate.
-- success_criteria should mention that tasks were created with clear titles, details, and dependencies.
-
-{% elif primary_tool == "TaskList" %}
-SPECIAL RULE for TaskList tasks:
-- The task asks the agent to inspect the current task list before deciding what to do next.
-- code_context should include a short existing task-list state or session status.
-- expected_tools must start with TaskList.
-- success_criteria should mention selecting the right next task or summarizing current task status.
-
-{% elif primary_tool == "TaskUpdate" %}
-SPECIAL RULE for TaskUpdate tasks:
-- The task requires updating task statuses, details, dependencies, or deleting obsolete tasks.
-- code_context should include existing task IDs and statuses.
-- expected_tools must start with TaskUpdate.
-- success_criteria should mention that the task list reflects the current state accurately.
-
-{% elif primary_tool == "TaskGet" %}
-SPECIAL RULE for TaskGet tasks:
-- The task requires retrieving one task's full details before deciding next steps.
-- code_context should include a task ID and partial task-list state.
-- expected_tools must start with TaskGet.
-
-{% elif primary_tool == "TaskStop" %}
-SPECIAL RULE for TaskStop tasks:
-- The task requires stopping or canceling an obsolete/background task.
-- code_context should include an existing task ID and the reason it should be stopped.
-- expected_tools must start with TaskStop.
-
-{% elif primary_tool in ["EnterPlanMode", "ExitPlanMode"] %}
-SPECIAL RULE for plan-mode tools:
-- The task should explicitly involve entering or exiting Claude Code plan mode.
-- expected_tools must start with {{ primary_tool }}.
-- Do not require file edits before the plan is approved.
-
-{% elif primary_tool in ["EnterWorktree", "ExitWorktree"] %}
-SPECIAL RULE for worktree tools:
-- The task should involve isolated implementation, branch safety, or returning from an isolated worktree.
-- code_context should mention a git repository and worktree workflow.
-- expected_tools must start with {{ primary_tool }}.
-
-{% elif primary_tool in ["ListMcpResourcesTool", "ReadMcpResourceTool"] %}
-SPECIAL RULE for MCP resource tools:
-- The task should require discovering or reading resources exposed by connected MCP servers.
-- code_context should name a realistic MCP server/resource such as docs, issues, schemas, design files, or deployment logs.
-- expected_tools must start with {{ primary_tool }}.
-
-{% elif primary_tool == "Monitor" %}
-SPECIAL RULE for Monitor tasks:
-- The task should involve watching logs, a dev server, or a long-running command and reacting to output.
-- expected_tools must start with Monitor.
-
-{% elif primary_tool == "NotebookEdit" %}
-SPECIAL RULE for NotebookEdit tasks:
-- The task should involve modifying a Jupyter notebook cell.
-- code_context must include a notebook path and target cell context.
-- expected_tools must start with NotebookEdit.
-
-{% elif primary_tool == "PowerShell" %}
-SPECIAL RULE for PowerShell tasks:
-- The task should require a Windows-native shell command or PowerShell-specific pipeline.
-- expected_tools must start with PowerShell.
-
-{% elif primary_tool == "Skill" %}
-SPECIAL RULE for Skill tasks:
-- The task should benefit from invoking a reusable workflow or project-specific skill.
-- code_context should name an available skill and summarize what it does.
-- expected_tools must start with Skill.
-- success_criteria should mention that the skill workflow was applied to the task.
-
-{% elif primary_tool == "AskUserQuestion" %}
-SPECIAL RULE for AskUserQuestion tasks:
-- The task has a real ambiguity that should be clarified before editing or running commands.
-- code_context should show the ambiguous requirements and 2-3 reasonable choices.
-- expected_tools must start with AskUserQuestion.
-- success_criteria should mention that the agent asks a concise clarifying question before proceeding.
-- questions arg is a list of question objects, each with: question (str), header (≤12 chars), options (list of {label, description}), multiSelect (bool). Example: questions=[{"question": "Which database?", "header": "DB choice", "options": [{"label": "PostgreSQL", "description": "Full ACID, complex queries"}, {"label": "SQLite", "description": "Embedded, zero config"}], "multiSelect": false}]
-
-{% elif primary_tool == "ToolSearch" %}
-SPECIAL RULE for ToolSearch tasks:
-- The task needs a deferred or plugin-provided tool that is not already in the basic tool list.
-- code_context should describe the missing capability, such as design-doc access, issue tracker search, or deployment logs.
-- expected_tools must start with ToolSearch.
-- success_criteria should mention finding and using the relevant tool or reporting that it is unavailable.
-
-{% else %}
-- code_context: must contain ACTUAL code/output (10-30 lines), not a placeholder.
-{% endif %}
+Tool-specific constraints for code_context:
+- Read: show file tree / directory listing only — never reveal actual file content.
+- Write: the target file must NOT exist yet; show surrounding project structure.
+- WebFetch: code_context must include the actual URL to fetch.
+- AskUserQuestion: show ambiguous requirements with 2-3 reasonable choices; task must have genuine ambiguity.
+- All others: code_context must contain actual code/output (10-30 lines), not placeholders.
 
 {% if permission_mode == "plan" or interaction_style == "plan_first" %}
-SPECIAL RULE for plan-style tasks:
-- The task asks the agent to gather context and produce a plan, checklist, or implementation approach.
-- Avoid requiring actual edits; expected_tools should prefer Read/Glob/Grep/LSP/TodoWrite/TaskCreate/TaskUpdate.
-- success_criteria should describe a useful plan or task list, not working code.
+Produce a plan or checklist as the output, not working code. Prefer read-only tools (Read, Glob, Grep, LSP, TaskCreate).
 {% elif interaction_style == "verify_after_change" %}
-SPECIAL RULE for verify_after_change tasks:
-- The task should include a focused verification action after a change, typically Bash, LSP, or test-related commands.
+Include a verification step (Bash test, LSP check) after the main change.
 {% elif interaction_style == "delegated" %}
-SPECIAL RULE for delegated tasks:
-- The task should include a bounded subtask suitable for Agent, Skill, or TaskCreate/TaskUpdate.
+Include a bounded subtask delegated to Agent, Skill, or task-management tools.
 {% elif interaction_style == "research_then_apply" %}
-SPECIAL RULE for research_then_apply tasks:
-- The task should require WebSearch, WebFetch, or ToolSearch before the final answer or change.
+Require WebSearch, WebFetch, or ToolSearch before the final answer or change.
 {% endif %}
 """
 
@@ -705,44 +570,18 @@ Available tools:
 - CronList(): list all scheduled tasks in the session
 
 Rules for filling the trajectory:
-- Include at least one step whose `tool` exactly equals the primary tool from the task.
-- Use exact tool names from Expected tools. Do not invent aliases, and do not put operations in tool names.
-- CRITICAL: `plan` is a permission mode, NOT a tool. Never use "Plan" as a tool name. Only use tools from the list above.
-- `args` must be a structured object, not a JSON-encoded string.
-- In `args`, include ONLY fields required by the selected tool. Set unused fields to null — never use the string "None".
-- Keep `args` short. Put long code, diffs, logs, and multi-line content in `result`, not in args.
-- For regex/search patterns in args, prefer simple keywords and avoid backslash-heavy patterns.
-- For Edit/Write args, use short one-line `old_string`, `new_string`, or `content` excerpts; summarize the full change in result.
-- `reasoning`: one sentence explaining WHY before calling the tool.
-- `result`: simulate a REALISTIC output (10-30 lines). Never leave it generic.
-  - Read → paste plausible file content consistent with the task context.
-  - Bash → paste realistic terminal output (exit codes, stdout, timing).
-  - Glob → list realistic matching file paths.
-  - Grep → list realistic matching lines with line numbers.
-  - Edit → "File updated successfully."
-  - Write → "File created successfully." followed by a brief summary of what was written.
-  - Skill → paste the skill name, inputs, and concise workflow result.
-  - AskUserQuestion → paste the question text, options, and simulated user selection (include the selected label).
-  - TaskCreate → paste created task IDs, titles, statuses, and dependencies.
-  - TaskGet → paste full task details including id, status, title, and notes.
-  - TaskList → paste a compact list of existing tasks with IDs and statuses.
-  - TaskStop → paste the stopped task id and final status.
-  - TaskUpdate → paste updated task IDs and their new statuses/details.
-  - ToolSearch → paste matching tool names and what capability each provides.
-  - EnterPlanMode/ExitPlanMode → paste the mode transition and plan summary.
-  - EnterWorktree/ExitWorktree → paste the worktree path or return status.
-  - ListMcpResourcesTool/ReadMcpResourceTool → paste realistic MCP resource names or content.
-  - Monitor → paste a short stream of log lines and observed condition.
-  - NotebookEdit → confirm the notebook cell update.
-  - PowerShell → paste realistic PowerShell output.
-  - WebSearch → paste 3-5 realistic search results with titles and URLs.
-  - WebFetch → paste key extracted content from the page (relevant paragraphs, 10-20 lines).
-  - LSP → paste realistic symbol locations, reference list, or type error messages.
-  - CronCreate → paste the scheduled task ID, schedule expression, and confirmation.
-  - CronDelete → paste the canceled task ID and confirmation.
-  - CronList → paste a compact table of scheduled tasks with IDs, schedules, and next-run times.
+- Use exact tool names from the list above. Never invent aliases.
+- `args`: structured object with only the required keys for the selected tool; omit or null unused fields.
+- `reasoning`: one sentence explaining WHY this tool is called.
+- `result`: simulate realistic output (10-30 lines) matching what the tool would actually return:
+  - Read/WebFetch → file or page content
+  - Bash/PowerShell → terminal output with exit codes
+  - Glob/Grep → file paths or matching lines
+  - Edit/Write/NotebookEdit → brief confirmation
+  - Search/discovery tools (WebSearch, ToolSearch, ListMcpResourcesTool, TaskList, CronList) → compact list of results
+  - Interactive tools (AskUserQuestion) → question shown + simulated user selection
 - Use the minimum steps needed. No redundant calls.
-- In plan mode, steps should gather context or update task/planning state; conclusion is the plan document.
+- In plan mode, conclusion is the plan document; steps only gather context.
 """
 
 AGENT_PROMPT = """\
@@ -760,16 +599,6 @@ Hard constraints:
 - The trajectory must include every Expected tools entry as an exact `tool` value at least once.
 - The trajectory must include `Primary tool` as an exact `tool` value at least once.
 - Every `args` field must be an object with the required keys for that tool, not a JSON string.
-
-{% if interaction_style == "direct" %}
-STEP LIMIT: direct style — use at most 4 steps. Stop after the task is solved.
-{% elif interaction_style == "delegated" %}
-STEP LIMIT: delegated style — use at most 6 steps.
-{% elif interaction_style == "plan_first" %}
-STEP LIMIT: plan_first style — use at most 6 steps.
-{% elif interaction_style in ["exploratory", "research_then_apply", "verify_after_change"] %}
-STEP LIMIT: use at most 8 steps.
-{% endif %}
 
 {% if permission_mode == "plan" or interaction_style == "plan_first" %}
 Produce a structured plan in `conclusion`. Steps should gather context or update planning/task state, not perform code edits.
