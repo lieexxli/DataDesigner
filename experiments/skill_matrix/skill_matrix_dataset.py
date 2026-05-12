@@ -471,12 +471,20 @@ def main() -> None:
             dataset_name=args.dataset_name,
             resume=ResumeMode.IF_POSSIBLE,
         )
-        base = results.artifact_storage.final_dataset_path
-        csv_path = results.export(Path(base) / "dataset.csv")
-        jsonl_path = results.export(Path(base) / "dataset.jsonl")
+        base = Path(results.artifact_storage.final_dataset_path)
+        csv_path = results.export(base / "dataset.csv")
+        jsonl_path = results.export(base / "dataset.jsonl")
+
+        # ShareGPT 多轮训练格式（过滤 avg_score ≥ 3）
+        from export_sharegpt import export as export_sft
+
+        sft_path = base / "sft_sharegpt.jsonl"
+        n_sft = export_sft(base, sft_path, min_score=3.0)
+
         print(f"Saved to : {base}")
-        print(f"  CSV   → {csv_path}")
-        print(f"  JSONL → {jsonl_path}")
+        print(f"  CSV            → {csv_path}")
+        print(f"  JSONL          → {jsonl_path}")
+        print(f"  sft_sharegpt   → {sft_path}  ({n_sft} recommended)")
 
     results.display_sample_record()
 
