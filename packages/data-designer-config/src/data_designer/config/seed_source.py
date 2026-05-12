@@ -202,6 +202,10 @@ def get_pi_coding_agent_default_path() -> str:
     return str(Path("~/.pi/agent/sessions").expanduser())
 
 
+def get_gemini_cli_default_path() -> str:
+    return str(Path("~/.gemini/tmp").expanduser())
+
+
 def _validate_filesystem_seed_source_path(value: str | None) -> str | None:
     if value is None:
         return None
@@ -225,6 +229,7 @@ class AgentRolloutFormat(StrEnum):
     ATIF = "atif"
     CLAUDE_CODE = "claude_code"
     CODEX = "codex"
+    GEMINI_CLI = "gemini_cli"
     HERMES_AGENT = "hermes_agent"
     PI_CODING_AGENT = "pi_coding_agent"
 
@@ -236,6 +241,8 @@ def get_agent_rollout_format_defaults(fmt: AgentRolloutFormat) -> tuple[str | No
         return (get_claude_code_default_path(), "*.jsonl")
     if fmt == AgentRolloutFormat.CODEX:
         return (get_codex_default_path(), "*.jsonl")
+    if fmt == AgentRolloutFormat.GEMINI_CLI:
+        return (get_gemini_cli_default_path(), "session-*.json")
     if fmt == AgentRolloutFormat.HERMES_AGENT:
         return (get_hermes_agent_default_path(), "*.json*")
     if fmt == AgentRolloutFormat.PI_CODING_AGENT:

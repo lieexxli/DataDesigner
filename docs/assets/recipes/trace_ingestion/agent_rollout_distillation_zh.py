@@ -1,6 +1,13 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
-"""智能体轨迹蒸馏配方（中文版）
+# /// script
+# requires-python = ">=3.10"
+# dependencies = [
+#     "data-designer",
+#     "pydantic",
+# ]
+# ///
+"""智能体轨迹蒸馏配方
 
 从磁盘读取智能体推演轨迹，将其转化为适用于代码助手的
 有监督微调（SFT）数据集。
@@ -13,7 +20,7 @@
     - 将结果展平为便于使用的 `sft_instruction` / `sft_response` 列
 
 前置条件：
-    - 设置 ARK_API_KEY 环境变量以使用豆包 Ark 提供商模型别名（默认别名为 "ark-text"）。
+    - 设置 NVIDIA_API_KEY 环境变量以使用 NVIDIA 提供商模型别名（默认别名为 "nvidia-super"）。
     - 准备支持内置格式的智能体推演文件。`atif` 格式需要独立的 JSON 轨迹文件，
       须指定 `--trace-dir`。`claude_code`、`codex` 和 `hermes_agent` 在省略
       `--trace-dir` 时会使用各自的默认路径。
@@ -29,22 +36,15 @@
 
 from __future__ import annotations
 
-import logging
 from argparse import ArgumentParser
 from pathlib import Path
 from typing import Literal
 
-import pandas as pd
 from pydantic import BaseModel, Field
 
 import data_designer.config as dd
 from data_designer.config.preview_results import PreviewResults
-from data_designer.config.seed_source import get_agent_rollout_format_defaults
-from data_designer.config.seed_source_dataframe import DataFrameSeedSource
-from data_designer.engine.resources.agent_rollout.registry import get_format_handler
 from data_designer.interface import DataDesigner, DatasetCreationResults
-
-logger = logging.getLogger(__name__)
 
 
 class AgentRolloutTraceDigest(BaseModel):
@@ -66,7 +66,7 @@ class AgentRolloutTraceDigest(BaseModel):
     )
     training_value: Literal["high", "medium", "low"] = Field(
         ...,
-        description="对该轨迹是否适合用于助手微调的评估（high/medium/low）。",
+        description="对该轨迹是否适合用于助手微调的评估。",
     )
     quality_notes: str = Field(
         ...,
@@ -91,7 +91,7 @@ class AgentRolloutFinetuningRecord(BaseModel):
     )
     difficulty: Literal["easy", "medium", "hard"] = Field(
         ...,
-        description="该训练样本的大致难度（easy/medium/hard）。",
+        description="该训练样本的大致难度。",
     )
 
 
@@ -167,9 +167,9 @@ SFT_RECORD_PROMPT = """\
 - 若原始轨迹不完整或被阻断，请写出推进任务的最佳下一步助手响应。
 - 不要捏造命令、文件路径、配置块、代码、包名或 API 名称，除非摘要中有明确依据。
 - 若摘要仅支持高层次指导，请给出包含具体检查、结构和注意事项的高层次答案，而非捏造的实现细节。
-- 优先使用简短的编号或项目列表，用通俗语言表达。除非摘要中明确包含相关内容，否则避免使用代码围栏和命令示例。
+- 优先使用简短的编号或项目列表，用通俗语言表达。避免使用代码围栏和命令示例，除非摘要明确包含相关内容。
 - 若摘要提到发生了预览或验证运行但未提供确切调用方式，请以通用方式描述该步骤，而非捏造命令。
-- 保持响应简洁、高信息量，理想情况下不超过 220 个词。
+- 保持响应简洁高信息量，理想情况下不超过 220 个词。
 """
 
 
@@ -257,6 +257,9 @@ SFT_JUDGE_SCORES = [
 ]
 
 
+MODEL_NAME = "nvidia/nemotron-3-super-120b-a12b"
+
+
 def build_config(
     trace_dir: Path | None,
     rollout_format: dd.AgentRolloutFormat,
@@ -264,16 +267,16 @@ def build_config(
     *,
     sampling_strategy: dd.SamplingStrategy,
     selection_strategy: dd.PartitionBlock | None,
-    min_tool_calls: int = 1,
-    min_messages: int = 10,
 ) -> dd.DataDesignerConfigBuilder:
     config_builder = dd.DataDesignerConfigBuilder()
-    seed_source = build_seed_source(
-        trace_dir=trace_dir,
-        rollout_format=rollout_format,
-        min_tool_calls=min_tool_calls,
-        min_messages=min_messages,
+    config_builder.add_model_config(
+        dd.ModelConfig(
+            alias=model_alias,
+            model=MODEL_NAME,
+            provider="nvidia",
+        )
     )
+    seed_source = build_seed_source(trace_dir=trace_dir, rollout_format=rollout_format)
     config_builder.with_seed_dataset(
         seed_source, sampling_strategy=sampling_strategy, selection_strategy=selection_strategy
     )
@@ -373,8 +376,8 @@ def build_config(
                 "standalone_task_score >= 4 and "
                 "response_quality_score >= 4 and "
                 "faithfulness_score >= 4 and "
-                "training_utility_score >= 3 and "
-                "trace_training_value in ('high', 'medium') "
+                "training_utility_score >= 4 and "
+                "trace_training_value == 'high' "
                 "}}"
             ),
             dtype="bool",
@@ -417,7 +420,7 @@ def build_arg_parser() -> ArgumentParser:
             "`codex` 默认使用 ~/.codex/sessions，`hermes_agent` 默认使用 ~/.hermes/sessions。"
         ),
     )
-    parser.add_argument("--model-alias", type=str, default="ark-text")
+    parser.add_argument("--model-alias", type=str, default="nvidia-super")
     parser.add_argument("--num-records", type=int, default=5)
     parser.add_argument("--artifact-path", type=str, default=None)
     parser.add_argument("--dataset-name", type=str, default="agent_rollout_trace_workflows")
@@ -443,18 +446,6 @@ def build_arg_parser() -> ArgumentParser:
         default=None,
         help="用于大型轨迹语料库的可选总分区数。",
     )
-    parser.add_argument(
-        "--min-tool-calls",
-        type=int,
-        default=1,
-        help="前置过滤：轨迹最少工具调用次数，低于此值的轨迹不进入 LLM pipeline（默认 1）。",
-    )
-    parser.add_argument(
-        "--min-messages",
-        type=int,
-        default=5,
-        help="前置过滤：轨迹最少消息条数，低于此值的轨迹不进入 LLM pipeline（默认 5）。",
-    )
     return parser
 
 
@@ -469,74 +460,16 @@ def resolve_selection_strategy(
     return dd.PartitionBlock(index=partition_index, num_partitions=num_partitions)
 
 
-def load_and_filter_rollout_traces(
-    trace_dir: Path | None,
-    rollout_format: dd.AgentRolloutFormat,
-    *,
-    min_tool_calls: int = 1,
-    min_messages: int = 5,
-) -> pd.DataFrame:
-    """用内部解析器读取所有轨迹，过滤掉低质量的空会话，返回 DataFrame。"""
-    default_path, file_pattern = get_agent_rollout_format_defaults(rollout_format)
-    root_path = trace_dir if trace_dir is not None else Path(default_path).expanduser()
-
-    handler = get_format_handler(rollout_format)
-    parse_context = handler.build_parse_context(root_path=root_path, recursive=True)
-
-    records = []
-    for file_path in sorted(root_path.rglob(file_pattern)):
-        relative_path = str(file_path.relative_to(root_path))
-        if not handler.is_handled_file(relative_path):
-            continue
-        try:
-            parsed = handler.parse_file(
-                root_path=root_path,
-                relative_path=relative_path,
-                parse_context=parse_context,
-            )
-            records.extend(parsed)
-        except Exception as e:
-            logger.warning("跳过解析失败的文件 %s: %s", file_path, e)
-
-    total = len(records)
-    filtered = [
-        r
-        for r in records
-        if r.tool_call_count >= min_tool_calls
-        and r.message_count >= min_messages
-        and r.final_assistant_message is not None
-    ]
-    logger.info(
-        "轨迹过滤：%d 条 → %d 条（tool_calls>=%d, messages>=%d, 有助手回复）",
-        total,
-        len(filtered),
-        min_tool_calls,
-        min_messages,
-    )
-    print(f"轨迹过滤：{total} 条 → {len(filtered)} 条保留")
-
-    if not filtered:
-        raise ValueError("过滤后无可用轨迹，请降低过滤阈值或检查轨迹目录。")
-
-    return pd.DataFrame([r.to_dict() for r in filtered])
-
-
 def build_seed_source(
     trace_dir: Path | None,
     rollout_format: dd.AgentRolloutFormat,
-    *,
-    min_tool_calls: int = 1,
-    min_messages: int = 5,
-) -> DataFrameSeedSource | dd.AgentRolloutSeedSource:
+) -> dd.AgentRolloutSeedSource:
     if rollout_format == dd.AgentRolloutFormat.ATIF and trace_dir is None:
         raise ValueError("使用 --format atif 时，必须指定 --trace-dir。")
-    df = load_and_filter_rollout_traces(
-        trace_dir,
-        rollout_format,
-        min_tool_calls=min_tool_calls,
-        min_messages=min_messages,
-    )
-    return DataFrameSeedSource(df=df)
+    seed_source_kwargs: dict[str, str | dd.AgentRolloutFormat] = {"format": rollout_format}
+    if trace_dir is not None:
+        seed_source_kwargs["path"] = str(trace_dir)
+    return dd.AgentRolloutSeedSource(**seed_source_kwargs)
 
 
 def main() -> None:
@@ -552,8 +485,6 @@ def main() -> None:
         model_alias=args.model_alias,
         sampling_strategy=sampling_strategy,
         selection_strategy=selection_strategy,
-        min_tool_calls=args.min_tool_calls,
-        min_messages=args.min_messages,
     )
     results = run_recipe(
         config_builder,
