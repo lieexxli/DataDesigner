@@ -19,7 +19,14 @@ def render_result(result: str, indent: str = "  ", max_len: int = 300) -> str:
 
 def main() -> None:
     parquets = sorted(glob.glob("output/skill_matrix_dataset/*/parquet-files/batch_00000.parquet"))
-    df = pd.read_parquet(parquets[-1])
+    latest = parquets[-1]
+    df = pd.read_parquet(latest)
+
+    # 从路径提取批次名和时间戳
+    batch_dir = latest.split("skill_matrix_dataset")[1].split("parquet")[0].strip("\\/")
+    # e.g. claude_code_skill_matrix_05-12-2026_220610
+    parts = batch_dir.split("_")
+    date_str = parts[-2] if len(parts) >= 2 else "unknown"
 
     lines: list[str] = []
 
@@ -27,8 +34,8 @@ def main() -> None:
     lines += [
         "# 技能矩阵样本报告",
         "",
-        "> **模型：** openrouter-text (google/gemini-3-flash-preview)  ",
-        "> **生成时间：** 2026-05-12  ",
+        f"> **批次：** `{batch_dir}`  ",
+        f"> **生成时间：** {date_str}  ",
         f"> **通过率：** {int(df['recommended_for_sft'].sum())}/{len(df)}  ",
         f"> **平均分：** tool={df['tool_appropriateness_score'].mean():.2f}"
         f"  step={df['step_efficiency_score'].mean():.2f}"
