@@ -1,0 +1,344 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+"""Claude Code 技能矩阵合成 SFT 数据集
+
+用 DataDesigner 从零生成覆盖 Claude Code 全部核心工具的 agent 轨迹训练数据。
+以技能矩阵（primary_tool × task_pattern × domain × difficulty）控制数据分布。
+
+Run:
+    uv run skill_matrix_dataset.py --preview --num-records 2
+    uv run skill_matrix_dataset.py --num-records 100 --shuffle
+    uv run skill_matrix_dataset.py --num-records 432
+"""
+
+from __future__ import annotations
+
+from argparse import ArgumentParser
+
+from pydantic import BaseModel, Field
+
+import data_designer.config as dd
+from data_designer.interface import DataDesigner
+
+# ── 技能矩阵维度 ──────────────────────────────────────────────────────────────
+
+TOOLS = ["Bash", "Read", "Edit", "Glob", "Grep", "Agent"]
+PATTERNS = ["single_step", "two_step", "multi_step", "planning"]
+DOMAINS = ["Python", "TypeScript", "Go", "general", "docs", "Git"]
+DIFFICULTIES = ["easy", "medium", "hard"]
+
+MODEL_NAME = "MiniMax-M2.7"
+DEFAULT_ALIAS = "minimax-text"
+
+# ── Pydantic Schema ───────────────────────────────────────────────────────────
+
+
+class TaskScenario(BaseModel):
+    task_description: str = Field(
+        ...,
+        description="Standalone, self-contained user request for the coding assistant.",
+    )
+    code_context: str = Field(
+        ...,
+        description=(
+            "Relevant code snippet, file content, or shell output that grounds the task. "
+            "Must contain actual code (10-30 lines), not placeholders."
+        ),
+    )
+    expected_tools: list[str] = Field(
+        ...,
+        min_length=1,
+        max_length=4,
+        description="Ordered list of Claude Code tools the agent should use (Bash/Read/Edit/Write/Glob/Grep/Agent).",
+    )
+    success_criteria: str = Field(
+        ...,
+        description="One sentence describing what a correct, complete solution looks like.",
+    )
+
+
+# ── Prompts ───────────────────────────────────────────────────────────────────
+
+SCENARIO_SYSTEM_PROMPT = """\
+You are a training data designer for AI coding assistants.
+Generate realistic, self-contained tasks that a developer would actually ask Claude Code.
+Ground every task in concrete code, files, or terminal output — never abstract placeholders like <your_file>.
+The task must be solvable primarily with the specified tool(s) at the specified difficulty.
+"""
+
+SCENARIO_PROMPT = """\
+Design one realistic coding assistant task with these constraints:
+
+primary_tool: {{ primary_tool }}
+task_pattern: {{ task_pattern }}
+domain: {{ domain }}
+difficulty: {{ difficulty }}
+
+Rules:
+- task_description: self-contained, no references to "the file from earlier".
+- code_context: must contain ACTUAL code/output (10-30 lines), not a placeholder.
+- expected_tools: must start with {{ primary_tool }}.
+- task_pattern guide:
+    single_step: exactly 1 tool call.
+    two_step: exactly 2 tool calls (e.g. Grep then Edit).
+    multi_step: 3-5 tool calls across multiple files.
+    planning: starts with a planning step (TodoWrite or Agent delegation).
+- difficulty guide:
+    easy: one obvious correct answer, clear scope.
+    medium: requires judgment, multiple valid approaches.
+    hard: multi-file changes, edge cases, or ambiguous requirements.
+"""
+
+AGENT_SYSTEM_PROMPT = """\
+You are Claude Code, an AI coding assistant with access to these tools:
+- Bash(command, description): run shell commands, tests, git operations
+- Read(file_path): read file contents
+- Edit(file_path, old_string, new_string): make precise, targeted edits
+- Write(file_path, content): write new files
+- Glob(pattern): find files by name pattern
+- Grep(pattern, path): search file contents with regex
+
+Work step by step. Before each tool call, briefly state your intent.
+After the tool result, explain what you learned or did next.
+Use the minimum number of tool calls necessary.
+"""
+
+AGENT_PROMPT = """\
+{{ task_scenario.task_description }}
+
+<context>
+{{ task_scenario.code_context }}
+</context>
+
+Solve this task. Your primary tool(s): {{ task_scenario.expected_tools | join(", ") }}.
+"""
+
+JUDGE_SYSTEM_PROMPT = """\
+You are a strict curator of AI coding assistant training data.
+Score whether the agent response is realistic, efficient, and correct.
+Penalize unnecessary tool calls, hallucinated file paths, vague reasoning, or responses that don't match the task.
+"""
+
+JUDGE_PROMPT = """\
+Evaluate this agent response as training data for a coding assistant.
+
+Task: {{ task_scenario.task_description }}
+Expected tools: {{ task_scenario.expected_tools }}
+Success criteria: {{ task_scenario.success_criteria }}
+
+Agent response:
+{{ agent_response }}
+"""
+
+JUDGE_SCORES = [
+    dd.Score(
+        name="tool_appropriateness",
+        description="Did the agent use the right tools in the right order?",
+        options={
+            4: "Exactly the right tools, optimal order.",
+            3: "Right tools but minor inefficiency.",
+            2: "Partially correct tool usage.",
+            1: "Wrong tools or missing key steps.",
+            0: "No meaningful tool usage.",
+        },
+    ),
+    dd.Score(
+        name="step_efficiency",
+        description="Were all steps necessary? No redundant calls?",
+        options={
+            4: "Minimal, efficient steps.",
+            3: "One unnecessary step.",
+            2: "Several redundant steps.",
+            1: "Many unnecessary steps.",
+            0: "Extremely inefficient.",
+        },
+    ),
+    dd.Score(
+        name="correctness",
+        description="Does the response correctly solve the task per success criteria?",
+        options={
+            4: "Fully correct and complete.",
+            3: "Mostly correct, minor gap.",
+            2: "Partially correct.",
+            1: "Mostly incorrect.",
+            0: "Incorrect or off-topic.",
+        },
+    ),
+    dd.Score(
+        name="realism",
+        description="Does this look like real Claude Code behavior, not generic LLM chat?",
+        options={
+            4: "Indistinguishable from real Claude Code output.",
+            3: "Realistic with minor quirks.",
+            2: "Somewhat realistic.",
+            1: "Generic LLM response, not agent-like.",
+            0: "Clearly not agent behavior.",
+        },
+    ),
+]
+
+
+# ── Config builder ────────────────────────────────────────────────────────────
+
+
+def build_config(
+    model_alias: str = DEFAULT_ALIAS,
+    sampling_strategy: dd.SamplingStrategy = dd.SamplingStrategy.SHUFFLE,
+) -> dd.DataDesignerConfigBuilder:
+    config_builder = dd.DataDesignerConfigBuilder()
+    if model_alias not in [m.alias for m in config_builder._model_configs]:
+        config_builder.add_model_config(
+            dd.ModelConfig(
+                alias=model_alias,
+                model=MODEL_NAME,
+                provider="minimax",
+            )
+        )
+
+    # 1. 技能矩阵 Sampler 列
+    config_builder.add_column(
+        dd.SamplerColumnConfig(
+            name="primary_tool",
+            sampler_type=dd.SamplerType.CATEGORY,
+            params=dd.CategorySamplerParams(values=TOOLS),
+        )
+    )
+    config_builder.add_column(
+        dd.SamplerColumnConfig(
+            name="task_pattern",
+            sampler_type=dd.SamplerType.CATEGORY,
+            params=dd.CategorySamplerParams(values=PATTERNS),
+        )
+    )
+    config_builder.add_column(
+        dd.SamplerColumnConfig(
+            name="domain",
+            sampler_type=dd.SamplerType.CATEGORY,
+            params=dd.CategorySamplerParams(values=DOMAINS),
+        )
+    )
+    config_builder.add_column(
+        dd.SamplerColumnConfig(
+            name="difficulty",
+            sampler_type=dd.SamplerType.CATEGORY,
+            params=dd.CategorySamplerParams(values=DIFFICULTIES),
+        )
+    )
+
+    # 2. 场景生成（结构化）
+    config_builder.add_column(
+        dd.LLMStructuredColumnConfig(
+            name="task_scenario",
+            model_alias=model_alias,
+            output_format=TaskScenario,
+            system_prompt=SCENARIO_SYSTEM_PROMPT,
+            prompt=SCENARIO_PROMPT,
+        )
+    )
+
+    # 3. Agent 行为模拟（捕获完整多轮轨迹）
+    config_builder.add_column(
+        dd.LLMTextColumnConfig(
+            name="agent_response",
+            model_alias=model_alias,
+            system_prompt=AGENT_SYSTEM_PROMPT,
+            prompt=AGENT_PROMPT,
+            with_trace=dd.TraceType.ALL_MESSAGES,
+        )
+    )
+
+    # 4. 质量评分
+    config_builder.add_column(
+        dd.LLMJudgeColumnConfig(
+            name="quality",
+            model_alias=model_alias,
+            system_prompt=JUDGE_SYSTEM_PROMPT,
+            prompt=JUDGE_PROMPT,
+            scores=JUDGE_SCORES,
+        )
+    )
+
+    # 5. 展平评分列
+    for score_name in ["tool_appropriateness", "step_efficiency", "correctness", "realism"]:
+        config_builder.add_column(
+            dd.ExpressionColumnConfig(
+                name=f"{score_name}_score",
+                expr=(f"{{{{ quality.{score_name}.score if quality.{score_name}.score is not none else 0 }}}}"),
+                dtype="int",
+            )
+        )
+
+    # 6. SFT 展平列
+    config_builder.add_column(
+        dd.ExpressionColumnConfig(
+            name="sft_instruction",
+            expr="{{ task_scenario.task_description }}",
+        )
+    )
+    config_builder.add_column(
+        dd.ExpressionColumnConfig(
+            name="sft_response",
+            expr="{{ agent_response }}",
+        )
+    )
+    config_builder.add_column(
+        dd.ExpressionColumnConfig(
+            name="sft_trace",
+            expr="{{ agent_response__trace }}",
+        )
+    )
+
+    # 7. 综合推荐（4 项均 ≥ 3）
+    config_builder.add_column(
+        dd.ExpressionColumnConfig(
+            name="recommended_for_sft",
+            expr=(
+                "{{ tool_appropriateness_score >= 3 and "
+                "step_efficiency_score >= 3 and "
+                "correctness_score >= 3 and "
+                "realism_score >= 3 }}"
+            ),
+            dtype="bool",
+        )
+    )
+
+    return config_builder
+
+
+# ── CLI ───────────────────────────────────────────────────────────────────────
+
+
+def build_arg_parser() -> ArgumentParser:
+    p = ArgumentParser(description="Generate Claude Code skill matrix SFT dataset.")
+    p.add_argument("--model-alias", default=DEFAULT_ALIAS)
+    p.add_argument("--num-records", type=int, default=10)
+    p.add_argument("--artifact-path", default="output/skill_matrix_dataset")
+    p.add_argument("--dataset-name", default="claude_code_skill_matrix")
+    p.add_argument("--preview", action="store_true")
+    p.add_argument("--shuffle", action="store_true")
+    return p
+
+
+def main() -> None:
+    args = build_arg_parser().parse_args()
+    sampling = dd.SamplingStrategy.SHUFFLE if args.shuffle else dd.SamplingStrategy.ORDERED
+    config = build_config(model_alias=args.model_alias, sampling_strategy=sampling)
+    designer = DataDesigner(artifact_path=args.artifact_path)
+
+    if args.preview:
+        results = designer.preview(config, num_records=args.num_records)
+        print(f"Preview: {len(results.dataset)} rows in memory.")
+    else:
+        results = designer.create(
+            config,
+            num_records=args.num_records,
+            dataset_name=args.dataset_name,
+            resume=dd.ResumeMode.IF_POSSIBLE,
+        )
+        print(f"Saved to: {results.artifact_storage.final_dataset_path}")
+
+    results.display_sample_record()
+
+
+if __name__ == "__main__":
+    main()
