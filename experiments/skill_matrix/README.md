@@ -8,6 +8,31 @@
 
 本实验不做通用 agent 数据集，不做合成技能矩阵，也不做多格式导出系统。
 
+## 产品边界
+
+本实验只解决一个窄问题：
+
+```text
+把 Claude Code session trace 转成可训练的 next-action SFT JSONL。
+```
+
+输入、输出和质量目标都围绕这个问题收敛：
+
+- 输入只支持 Claude Code 本地 JSONL session trace
+- 输出主产物只定义为 `next_action_openai_tools.jsonl`
+- 训练目标只覆盖下一步 assistant action，不覆盖环境返回
+- 质量目标是“格式有效、轨迹忠实、上下文自包含、隐私安全”
+- 真实 trace 被视为行为模仿来源，不被视为最优 agent 策略
+- 最终导出的 `tool` / `args` / `result` 来自原始 trace；LLM 只负责清洗任务描述、步骤理由和最终总结
+
+本实验明确不承诺：
+
+- 训练通用 coding agent
+- 证明 agent 任务成功率提升
+- 生成最优工具调用策略
+- 产出 preference / RL / eval 数据
+- 兼容任意 agent trace 格式
+
 ## 训练目标
 
 训练目标是：
@@ -166,6 +191,44 @@ next_action_openai_tools.jsonl
 
 每条样本的训练目标始终是该行里的最后一条 assistant 消息。
 
+## 最终数据产物能做什么
+
+`next_action_openai_tools.jsonl` 用于训练模型在 Claude Code 风格上下文里预测下一步 assistant action。
+
+给定：
+
+```text
+system prompt
+user request
+历史 assistant tool_call
+历史 tool result
+```
+
+模型学习输出：
+
+```text
+assistant.tool_calls
+```
+
+或最终：
+
+```text
+assistant.content
+```
+
+适合的用途：
+
+- 工具调用 SFT：学习 Claude Code 工具名、参数结构和 OpenAI-compatible tool call 形态
+- agent runtime 冷启动：让模型先具备基本的多轮工具调用能力
+- 数据审计：分析真实会话里的工具分布、平均步数和任务类型
+
+不适合的用途：
+
+- 证明模型具备更强的完整任务解决能力
+- 学习“最优”工具策略
+- 替代偏好数据、RL 或独立评测集
+- 训练模型生成 `tool` role 消息
+
 ## 训练时如何使用
 
 训练时使用 `messages` 和 `tools`。训练框架需要支持 OpenAI-compatible tool calls，或者能把它们映射到目标模型自己的 chat template。
@@ -179,6 +242,7 @@ next_action_openai_tools.jsonl
 | 硬规则 | — | — | `hard_rules_passed=True`（轨迹校验 + 隐私校验） |
 | faithfulness 硬门槛 | `--min-faithfulness` | 3 | 工具顺序错乱的样本单独拦截，不参与均值摊薄 |
 | 均值软门槛 | `--min-score` | 3.0 | 4 个评分维度的算术均值 |
+| 危险命令 | `--include-dangerous-command` | 默认跳过 | 跳过递归强制删除、`git reset --hard` 等高风险 shell action |
 | token 长度 | `--max-tokens` | 无限制 | 丢弃超过此 token 数的样本（粗估：4 chars/token） |
 
 faithfulness 独立门槛的原因：faithfulness=0（工具顺序错乱）的样本即使其他维度高，均值仍可能达标，但这类样本对训练有害。
@@ -261,6 +325,8 @@ chunks.parquet 新增列：
 | 列 | 含义 |
 |---|---|
 | `empty_result_ratio` | 空/无信息 tool result 占该 trace 工具调用总数的比例，用于过滤调试噪声 trace |
+| `num_truncated_results` | 被截断的 tool result 数量 |
+| `max_result_original_chars` | 该 trace 中最长 tool result 的原始字符数 |
 
 DataDesigner 主要列：
 
@@ -270,7 +336,7 @@ DataDesigner 主要列：
 | `quality` | LLM judge 输出 |
 | `trajectory_validation` | 程序化工具/schema 校验 |
 | `privacy_validation` | 程序化隐私泄漏检查 |
-| `faithfulness_score` | 工具顺序和内容是否忠实 |
+| `faithfulness_score` | 蒸馏叙述是否忠实解释原始 trace 的任务、工具顺序和结论 |
 | `standalone_score` | 任务描述是否自包含 |
 | `reasoning_quality_score` | 步骤理由是否有训练价值 |
 | `training_utility_score` | 轨迹是否值得用于训练 |
@@ -349,6 +415,11 @@ uv run export_sft.py \
   --min-score 3.5 \
   --min-faithfulness 3 \
   --max-tokens 8192
+
+# 默认跳过危险 shell 命令；如需审计这些样本，可显式导出
+uv run export_sft.py \
+  --input output/distilled/0513_1832 \
+  --include-dangerous-command
 ```
 
 ## 输出文件

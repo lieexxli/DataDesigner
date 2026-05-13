@@ -407,9 +407,17 @@ def extract_chunks(
     segments, n_files = _collect_segments(trace_dir, min_tools, include_subagents, max_empty_ratio)
     rows = []
     for seg in segments:
+        truncated_results = [len(e.result) > 800 for e in seg.exchanges]
         exchanges_raw = json.dumps(
             [
-                {"reasoning": e.reasoning, "tool": e.name, "args": e.args, "result": e.result[:800]}
+                {
+                    "reasoning": e.reasoning,
+                    "tool": e.name,
+                    "args": e.args,
+                    "result": e.result[:800],
+                    "result_truncated": len(e.result) > 800,
+                    "result_original_chars": len(e.result),
+                }
                 for e in seg.exchanges
             ],
             ensure_ascii=False,
@@ -423,6 +431,8 @@ def extract_chunks(
                 "final_text": clean_result(desensitize(seg.final_text)),
                 "num_tools": len(seg.exchanges),
                 "empty_result_ratio": round(_empty_result_ratio(seg), 3),
+                "num_truncated_results": sum(truncated_results),
+                "max_result_original_chars": max((len(e.result) for e in seg.exchanges), default=0),
                 "session_file": seg.session_file,
                 "project": seg.project,
             }

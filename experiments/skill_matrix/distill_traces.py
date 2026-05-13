@@ -96,9 +96,14 @@ STRICT RULES:
 - conclusion: standalone summary of what was accomplished.
 - Do NOT invent file paths, commands, APIs, or code not present in the real data.
 - PRIVACY: input data contains <USER> and <REDACTED> placeholders replacing sensitive info.
-  Do NOT preserve these placeholders literally — actively replace them with generic realistic values:
-  - File paths: always normalize to Unix home-dir style: ~/projects/foo/bar.py
-    Never use /home/user/..., C:/Users/..., or any absolute system path.
+  Do NOT preserve these placeholders literally, but do preserve the original path structure:
+  - File paths: replace only the user-home prefix with "~/".
+    Examples:
+    C:/Users/<USER>/Downloads/project/foo.py -> ~/Downloads/project/foo.py
+    C:\\Users\\<USER>\\Downloads\\project\\foo.py -> ~/Downloads/project/foo.py
+    /home/<USER>/project/foo.py -> ~/project/foo.py
+  - Do NOT simplify, rename, or invent directory names. Keep Downloads/project2025/foo as Downloads/project2025/foo.
+  - Never use /home/user/..., C:/Users/..., or any absolute system path.
   - API keys / tokens marked <REDACTED>: use a placeholder variable name like $API_KEY or omit from args
   - Never reconstruct or guess the original real values.
 """
@@ -121,8 +126,9 @@ Produce a clean DistilledTrajectory. The {{ num_tools }} tool call(s) must all b
 
 JUDGE_SYSTEM_PROMPT = """\
 You are evaluating distilled Claude Code agent trajectories for SFT training quality.
-The source is real Claude Code behavior — score whether the distilled version faithfully
-preserves the tool-call sequence and is ready for training.
+The final exported tool name, arguments, and tool result come from the original trace,
+not from the distilled step fields. Judge the distilled narration: task_description,
+per-step reasoning, and conclusion, against the source action sequence.
 """
 
 JUDGE_PROMPT = """\
@@ -130,6 +136,9 @@ Evaluate this distilled trajectory as SFT training data.
 
 Original task: {{ human_text }}
 Original tool count: {{ num_tools }}
+
+Important: final SFT export uses original trace tool/args/result. The distilled steps
+are used for task_description, reasoning, conclusion, and sanity checks.
 
 Distilled trajectory:
 Task: {{ distilled_trajectory.task_description }}
@@ -141,17 +150,18 @@ JUDGE_SCORES = [
     dd.Score(
         name="faithfulness",
         description=(
-            "Are ALL real tool calls preserved in the correct order, with accurate args and results? "
-            "Also check: does the task_description actually match what the steps accomplish? "
-            "Penalize if any tool is missing, renamed, reordered, args/results altered beyond summarization, "
-            "or if the task_description describes a different goal than what the steps actually do."
+            "Does the distilled narration faithfully describe the source trace? "
+            "Check that the task_description matches the real user goal, each reasoning sentence explains "
+            "the corresponding source action, the conclusion matches what the trace accomplished, "
+            "and the distilled step count/tool order is consistent with the source. "
+            "Do not over-focus on distilled args/results: final export uses args/results from the original trace."
         ),
         options={
-            4: "All tools preserved in order; args and results accurate; task_description matches what steps accomplish.",
-            3: "All tools preserved; minor summarization or trivial mismatch between task and steps.",
-            2: "A tool is missing/reordered, OR task_description describes a different goal than the steps.",
-            1: "Multiple tools missing or task_description is clearly unrelated to the steps.",
-            0: "Fabricated tools or completely unfaithful to source.",
+            4: "Narration is fully faithful: task, reasoning, tool order, and conclusion all match the source trace.",
+            3: "Mostly faithful; only minor wording or summarization issues in narration.",
+            2: "Noticeable mismatch in task, reasoning, conclusion, or step/tool alignment.",
+            1: "Major mismatch; narration describes a substantially different workflow.",
+            0: "Fabricated or unrelated narration.",
         },
     ),
     dd.Score(
@@ -171,11 +181,12 @@ JUDGE_SCORES = [
     dd.Score(
         name="reasoning_quality",
         description=(
-            "Does each step's reasoning explain WHY this specific tool with these specific args is the right choice? "
-            "Penalize generic 'I will use X to do Y' with no insight, or missing reasoning on key steps."
+            "Does each step's reasoning explain WHY the corresponding source action is useful at that point? "
+            "Reward reasoning that connects the current observation/task state to the next action. "
+            "Penalize generic tool-name restatements, missing reasoning, or invented motives not supported by the trace."
         ),
         options={
-            4: "Every step has specific, instructive reasoning explaining the exact why.",
+            4: "Every step has specific, instructive reasoning tied to the source action and current context.",
             3: "Most steps have good reasoning; 1-2 steps are generic.",
             2: "Reasoning is mostly generic or missing on important steps.",
             1: "Almost no meaningful reasoning.",
@@ -186,13 +197,13 @@ JUDGE_SCORES = [
         name="training_utility",
         description=(
             "Would a model trained on this example learn a reusable, correct tool-use pattern? "
-            "Penalize: trivial single-step tasks, tasks with no clear outcome, "
-            "incomplete executions, or domain-too-specific examples with no transferable pattern."
+            "Penalize: trivial tasks, unclear outcomes, incomplete executions, excessive accidental debugging noise, "
+            "meaningless repetition, or workflows that would teach poor agent behavior."
         ),
         options={
             4: "Teaches a clear, reusable tool-use pattern applicable beyond this exact case.",
             3: "Useful example; pattern is somewhat transferable.",
-            2: "Too trivial, too narrow, or outcome unclear.",
+            2: "Too trivial, too narrow, noisy, repetitive, or outcome unclear.",
             1: "Unlikely to help a model learn meaningful tool-use behavior.",
             0: "Actively harmful as training data.",
         },
@@ -260,7 +271,7 @@ def build_config(
     config.add_column(
         dd.ValidationColumnConfig(
             name="trajectory_validation",
-            target_columns=["distilled_trajectory"],
+            target_columns=["distilled_trajectory", "exchanges_json", "num_tools"],
             validator_type=dd.ValidatorType.LOCAL_CALLABLE,
             validator_params=dd.LocalCallableValidatorParams(
                 validation_function=_validate_distilled,
@@ -385,7 +396,14 @@ def _validate_privacy(df: pd.DataFrame) -> pd.DataFrame:
 
 
 def _validate_distilled(df: pd.DataFrame) -> pd.DataFrame:
-    rows = [{"agent_trajectory": row.get("distilled_trajectory")} for row in df.to_dict(orient="records")]
+    rows = [
+        {
+            "agent_trajectory": row.get("distilled_trajectory"),
+            "exchanges_json": row.get("exchanges_json"),
+            "num_tools": row.get("num_tools"),
+        }
+        for row in df.to_dict(orient="records")
+    ]
     return validate_agent_trajectory_records(pd.DataFrame(rows))
 
 
@@ -463,7 +481,7 @@ def main() -> None:
         sampling_strategy=sampling,
         selection_strategy=selection,
     )
-    ts = datetime.now().strftime("%m%d_%H%M")
+    ts = f"{datetime.now().strftime('%m%d_%H%M')}_{args.num_records}"
     designer = DataDesigner(artifact_path=args.artifact_path)
 
     if args.preview:

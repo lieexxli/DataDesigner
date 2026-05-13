@@ -13,12 +13,13 @@ Run:
 from __future__ import annotations
 
 import json
+import re
 from argparse import ArgumentParser
 from pathlib import Path
 from typing import Any
 
 import pandas as pd
-from _tools import TOOL_ALL_ARGS, TOOL_REQUIRED_ARGS
+from _tools import TOOL_ALL_ARGS, TOOL_REQUIRED_ARGS, normalize_home_paths
 
 SYSTEM_PROMPT = (
     "You are Claude Code, an AI coding assistant. "
@@ -42,12 +43,22 @@ SCORE_COLS = [
 _ARG_PROPERTIES: dict[str, dict[str, Any]] = {
     "command": {"type": "string", "description": "Shell command to execute."},
     "description": {"type": "string", "description": "Human-readable description of the command."},
+    "timeout_ms": {"type": "integer", "description": "Command timeout in milliseconds."},
+    "workdir": {"type": "string", "description": "Working directory for the command."},
     "file_path": {"type": "string", "description": "Absolute path to the file."},
+    "offset": {"type": "integer", "description": "Line offset for partial reads."},
+    "limit": {"type": "integer", "description": "Maximum number of lines to read."},
     "old_string": {"type": "string", "description": "Exact string to replace (must be unique in the file)."},
     "new_string": {"type": "string", "description": "Replacement string."},
+    "replace_all": {"type": "boolean", "description": "Whether to replace all occurrences."},
     "content": {"type": "string", "description": "File content to write."},
     "pattern": {"type": "string", "description": "Glob or regex pattern."},
     "path": {"type": "string", "description": "Directory or file path to operate on."},
+    "glob": {"type": "string", "description": "File glob used to constrain grep matches."},
+    "output_mode": {"type": "string", "description": "How grep results should be returned."},
+    "context": {"type": "integer", "description": "Number of surrounding lines to include."},
+    "multiline": {"type": "boolean", "description": "Whether the grep pattern spans multiple lines."},
+    "case_insensitive": {"type": "boolean", "description": "Whether matching should ignore case."},
     "prompt": {"type": "string", "description": "Task prompt for the agent or cron job."},
     "subagent_type": {"type": "string", "description": "Agent type to spawn (e.g. 'general-purpose')."},
     "skill": {"type": "string", "description": "Skill name to invoke."},
@@ -86,6 +97,15 @@ OPENAI_TOOLS = [
     for tool in TOOL_REQUIRED_ARGS
 ]
 
+_DANGEROUS_COMMAND_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
+    (re.compile(r"\brm\s+-[A-Za-z]*r[A-Za-z]*f\b", re.IGNORECASE), "recursive force delete"),
+    (re.compile(r"\bRemove-Item\b(?=[^\n;|&]*-Recurse)(?=[^\n;|&]*-Force)", re.IGNORECASE), "recursive force delete"),
+    (re.compile(r"\bgit\s+reset\s+--hard\b", re.IGNORECASE), "hard git reset"),
+    (re.compile(r"\bgit\s+checkout\s+--\b", re.IGNORECASE), "git checkout path restore"),
+    (re.compile(r"\brmdir\s+/s\b", re.IGNORECASE), "recursive directory delete"),
+    (re.compile(r"\bdel\s+/s\b", re.IGNORECASE), "recursive file delete"),
+)
+
 
 def _to_json_safe(obj: Any) -> Any:
     """递归将 ndarray / pyarrow 等非 JSON 可序列化类型转为原生 Python 对象。"""
@@ -100,6 +120,8 @@ def _to_json_safe(obj: Any) -> Any:
 
         if isinstance(obj, float) and math.isnan(obj):
             return None
+        if isinstance(obj, float) and obj.is_integer():
+            return int(obj)
     except Exception:
         pass
     return obj
@@ -130,6 +152,18 @@ def normalize_tool_args(args: Any) -> dict[str, Any]:
     return {"value": _to_json_safe(args)}
 
 
+def dangerous_command_reason(step: dict) -> str:
+    """Return a reason when a shell step is risky enough to exclude by default."""
+    if step.get("tool") not in {"Bash", "PowerShell"}:
+        return ""
+    args = normalize_tool_args(step.get("args", {}))
+    command = str(args.get("command", ""))
+    for pattern, reason in _DANGEROUS_COMMAND_PATTERNS:
+        if pattern.search(command):
+            return reason
+    return ""
+
+
 def _score_metadata(row: dict) -> dict[str, Any]:
     scores = [row.get(c, 0) for c in SCORE_COLS]
     avg_score = round(sum(scores) / len(scores), 2) if scores else 0.0
@@ -138,6 +172,8 @@ def _score_metadata(row: dict) -> dict[str, Any]:
         "hard_rules_passed": row.get("hard_rules_passed", False),
         "session_file": row.get("session_file", ""),
         "project": row.get("project", ""),
+        "num_truncated_results": row.get("num_truncated_results", 0),
+        "max_result_original_chars": row.get("max_result_original_chars", 0),
         **{c: row.get(c, 0) for c in SCORE_COLS},
     }
 
@@ -150,6 +186,33 @@ def _load_trajectory(row: dict) -> dict | None:
         except Exception:
             return None
     return traj if isinstance(traj, dict) else None
+
+
+def _load_source_steps(row: dict, distilled_steps: list[dict]) -> list[dict]:
+    exchanges = row.get("exchanges_json")
+    if not exchanges:
+        return distilled_steps
+    if isinstance(exchanges, str):
+        try:
+            exchanges = json.loads(exchanges)
+        except json.JSONDecodeError:
+            return distilled_steps
+    if not isinstance(exchanges, list) or len(exchanges) != len(distilled_steps):
+        return distilled_steps
+
+    merged = []
+    for source_step, distilled_step in zip(exchanges, distilled_steps, strict=True):
+        if not isinstance(source_step, dict) or not isinstance(distilled_step, dict):
+            return distilled_steps
+        merged.append(
+            {
+                "reasoning": distilled_step.get("reasoning", ""),
+                "tool": source_step.get("tool"),
+                "args": normalize_home_paths(source_step.get("args", {})),
+                "result": normalize_home_paths(source_step.get("result", "")),
+            }
+        )
+    return merged
 
 
 def _tool_call_id(index: int) -> str:
@@ -196,12 +259,14 @@ def row_to_next_action_records(row: dict) -> list[dict]:
         steps = steps.tolist()
     if not isinstance(steps, list) or not steps:
         return []
+    steps = _load_source_steps(row, steps)
 
     records = []
     prior_messages: list[dict[str, str]] = []
     base_metadata = _score_metadata(row)
 
     for index, step in enumerate(steps):
+        danger_reason = dangerous_command_reason(step)
         messages = [*_base_messages(row, traj), *prior_messages, _tool_call_message(step, index)]
         records.append(
             {
@@ -216,6 +281,8 @@ def row_to_next_action_records(row: dict) -> list[dict]:
                     "step_index": index,
                     "num_prior_tool_results": index,
                     "num_tool_turns": len(steps),
+                    "dangerous_command": bool(danger_reason),
+                    "dangerous_command_reason": danger_reason,
                 },
             }
         )
@@ -237,6 +304,8 @@ def row_to_next_action_records(row: dict) -> list[dict]:
                     "step_index": len(steps),
                     "num_prior_tool_results": len(steps),
                     "num_tool_turns": len(steps),
+                    "dangerous_command": False,
+                    "dangerous_command_reason": "",
                 },
             }
         )
@@ -267,6 +336,7 @@ def export(
     min_score: float = 3.0,
     min_faithfulness: int = 3,
     max_tokens: int | None = None,
+    include_dangerous: bool = False,
 ) -> int:
     df = load_dataset(input_path)
     available = [c for c in SCORE_COLS if c in df.columns]
@@ -278,11 +348,15 @@ def export(
         df = df[df["faithfulness_score"] >= min_faithfulness]
     filtered = df[df["avg_score"] >= min_score]
     skipped_tokens = 0
+    skipped_dangerous = 0
     count = 0
     output_path.parent.mkdir(parents=True, exist_ok=True)
     with output_path.open("w", encoding="utf-8") as out:
         for _, row in filtered.iterrows():
             for record in row_to_next_action_records(row.to_dict()):
+                if record["metadata"].get("dangerous_command") and not include_dangerous:
+                    skipped_dangerous += 1
+                    continue
                 if max_tokens and _approx_tokens(record["messages"]) > max_tokens:
                     skipped_tokens += 1
                     continue
@@ -290,6 +364,8 @@ def export(
                 count += 1
     if skipped_tokens:
         print(f"  跳过 {skipped_tokens} 条超长样本（>{max_tokens} tokens）")
+    if skipped_dangerous:
+        print(f"  跳过 {skipped_dangerous} 条危险命令样本（可用 --include-dangerous-command 导出）")
     return count
 
 
@@ -300,9 +376,17 @@ def main() -> None:
     p.add_argument("--min-score", type=float, default=3.0)
     p.add_argument("--min-faithfulness", type=int, default=3, help="faithfulness 独立硬门槛（0-4）")
     p.add_argument("--max-tokens", type=int, default=None, help="丢弃超过此 token 数的样本（粗估：4 chars/token）")
+    p.add_argument("--include-dangerous-command", action="store_true", help="导出危险 shell 命令样本（默认跳过）")
     args = p.parse_args()
 
-    n = export(args.input, args.output, args.min_score, args.min_faithfulness, args.max_tokens)
+    n = export(
+        args.input,
+        args.output,
+        args.min_score,
+        args.min_faithfulness,
+        args.max_tokens,
+        args.include_dangerous_command,
+    )
     print(f"导出 {n} 条 → {args.output}")
     with args.output.open(encoding="utf-8") as f:
         first = f.readline()
