@@ -427,6 +427,12 @@ def build_arg_parser() -> ArgumentParser:
     )
     p.add_argument("--min-faithfulness", type=int, default=3, help="faithfulness 独立硬门槛（0-4）")
     p.add_argument("--max-tokens", type=int, default=None, help="丢弃超过此 token 数的样本（粗估：4 chars/token）")
+    p.add_argument(
+        "--max-empty-ratio",
+        type=float,
+        default=0.5,
+        help="丢弃空/无信息 tool result 占比超过此阈值的 chunk（默认 0.5）",
+    )
     return p
 
 
@@ -443,6 +449,10 @@ def main() -> None:
 
     df = pd.read_parquet(args.chunks)
     before = len(df)
+    if "empty_result_ratio" in df.columns and args.max_empty_ratio < 1.0:
+        df = df[df["empty_result_ratio"] <= args.max_empty_ratio]
+        print(f"空结果过滤：{before} → {len(df)} 条（max_empty_ratio={args.max_empty_ratio}）")
+        before = len(df)
     df = _downsample_short(df, args.short_sample_rate)
     print(f"种子数据：{before} → {len(df)} 条（short_sample_rate={args.short_sample_rate}）")
 

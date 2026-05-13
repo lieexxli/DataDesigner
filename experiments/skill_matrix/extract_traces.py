@@ -125,6 +125,20 @@ class Segment:
 # ── 解析器 ────────────────────────────────────────────────────────────────────
 
 
+_TRIVIAL_RESULTS: frozenset[str] = frozenset(
+    [
+        "",
+        "(bash completed with no output)",
+        "bash completed with no output",
+    ]
+)
+
+
+def _is_trivial_result(result: str) -> bool:
+    """判断工具返回结果是否为空/无信息。"""
+    return result.strip().lower() in _TRIVIAL_RESULTS
+
+
 def _is_tainted_block(block: dict) -> bool:
     """结构性判断 tool_result block 是否为无效输出。
     - is_error=True：用户拒绝/中断（不过滤真实工具报错，真实报错内容不含拒绝短语）
@@ -339,16 +353,24 @@ def segment_to_messages(seg: Segment) -> dict:
 # ── 主流程 ────────────────────────────────────────────────────────────────────
 
 
+def _empty_result_ratio(seg: Segment) -> float:
+    if not seg.exchanges:
+        return 0.0
+    trivial = sum(1 for e in seg.exchanges if _is_trivial_result(e.result))
+    return trivial / len(seg.exchanges)
+
+
 def _collect_segments(
     trace_dir: Path,
     min_tools: int,
     include_subagents: bool,
+    max_empty_ratio: float = 1.0,
 ) -> tuple[list[Segment], int]:
     files = [f for f in trace_dir.rglob("*.jsonl") if include_subagents or "subagents" not in f.parts]
     all_segs: list[Segment] = []
     for f in sorted(files):
         all_segs.extend(parse_session(f))
-    filtered = [s for s in all_segs if len(s.exchanges) >= min_tools]
+    filtered = [s for s in all_segs if len(s.exchanges) >= min_tools and _empty_result_ratio(s) <= max_empty_ratio]
     return filtered, len(files)
 
 
@@ -358,9 +380,10 @@ def extract_sft(
     min_tools: int = 1,
     include_subagents: bool = False,
     show_stats: bool = False,
+    max_empty_ratio: float = 1.0,
 ) -> int:
     """输出 OpenAI chat 格式 JSONL（快速预览用）。"""
-    segments, n_files = _collect_segments(trace_dir, min_tools, include_subagents)
+    segments, n_files = _collect_segments(trace_dir, min_tools, include_subagents, max_empty_ratio)
     output_path.parent.mkdir(parents=True, exist_ok=True)
     with output_path.open("w", encoding="utf-8") as out:
         for seg in segments:
@@ -376,11 +399,12 @@ def extract_chunks(
     min_tools: int = 1,
     include_subagents: bool = False,
     show_stats: bool = False,
+    max_empty_ratio: float = 1.0,
 ) -> int:
     """输出 Parquet（供 DataDesigner 蒸馏管道读取）。"""
     import pandas as pd
 
-    segments, n_files = _collect_segments(trace_dir, min_tools, include_subagents)
+    segments, n_files = _collect_segments(trace_dir, min_tools, include_subagents, max_empty_ratio)
     rows = []
     for seg in segments:
         exchanges_raw = json.dumps(
@@ -398,6 +422,7 @@ def extract_chunks(
                 "exchanges_json": exchanges_clean,
                 "final_text": clean_result(desensitize(seg.final_text)),
                 "num_tools": len(seg.exchanges),
+                "empty_result_ratio": round(_empty_result_ratio(seg), 3),
                 "session_file": seg.session_file,
                 "project": seg.project,
             }
@@ -439,15 +464,21 @@ def main() -> None:
     p.add_argument("--min-tools", type=int, default=1)
     p.add_argument("--include-subagents", action="store_true")
     p.add_argument("--stats", action="store_true")
+    p.add_argument(
+        "--max-empty-ratio",
+        type=float,
+        default=1.0,
+        help="丢弃空/无信息 tool result 占比超过此阈值的 trace（0.0-1.0，默认不过滤）",
+    )
     args = p.parse_args()
 
     trace_dir = args.trace_dir.expanduser().resolve()
     if args.output_format == "chunks":
         output = args.output or Path("output/chunks/chunks.parquet")
-        n = extract_chunks(trace_dir, output, args.min_tools, args.include_subagents, args.stats)
+        n = extract_chunks(trace_dir, output, args.min_tools, args.include_subagents, args.stats, args.max_empty_ratio)
     else:
         output = args.output or Path("output/real_traces/trace_messages.jsonl")
-        n = extract_sft(trace_dir, output, args.min_tools, args.include_subagents, args.stats)
+        n = extract_sft(trace_dir, output, args.min_tools, args.include_subagents, args.stats, args.max_empty_ratio)
 
     if not args.stats:
         print(f"完成：{n} 条 → {output}")

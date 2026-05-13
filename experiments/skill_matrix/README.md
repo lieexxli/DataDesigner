@@ -256,6 +256,14 @@ export_sft.py
 
 DataDesigner 主要列：
 
+chunks.parquet 新增列：
+
+| 列 | 含义 |
+|---|---|
+| `empty_result_ratio` | 空/无信息 tool result 占该 trace 工具调用总数的比例，用于过滤调试噪声 trace |
+
+DataDesigner 主要列：
+
 | 列 | 含义 |
 |---|---|
 | `distilled_trajectory` | 清洗后的任务、计划、工具步骤和结论 |
@@ -286,6 +294,7 @@ final_text      assistant 最终回复
 - 丢弃用户拒绝/中断的工具调用
 - 丢弃后台命令调度消息
 - 保留真实工具报错，因为 error recovery 是有价值的训练信号
+- `--max-empty-ratio`：丢弃空/无信息 tool result（如 `(Bash completed with no output)`）占比超过阈值的 trace，默认 1.0（不过滤），蒸馏阶段默认 0.5
 
 隐私清洗：
 
