@@ -27,7 +27,7 @@ SYSTEM_PROMPT = (
     "TaskCreate, TaskGet, TaskList, TaskStop, TaskUpdate, ToolSearch, "
     "EnterPlanMode, ExitPlanMode, EnterWorktree, ExitWorktree, ListMcpResourcesTool, "
     "ReadMcpResourceTool, Monitor, NotebookEdit, PowerShell, WebSearch, WebFetch, LSP, "
-    "CronCreate, CronDelete, CronList. "
+    "CronCreate, CronDelete, CronList, ScheduleWakeup. "
     "Think step by step. Use the minimum tools necessary."
 )
 
@@ -249,6 +249,17 @@ def _base_messages(row: dict, traj: dict) -> list[dict[str, str]]:
     ]
 
 
+def _mcp_tool_schema(name: str) -> dict:
+    return {
+        "type": "function",
+        "function": {
+            "name": name,
+            "description": "MCP tool.",
+            "parameters": {"type": "object", "properties": {}, "additionalProperties": True},
+        },
+    }
+
+
 def row_to_next_action_records(row: dict) -> list[dict]:
     """将一行蒸馏轨迹展开为多个 next-action SFT 样本。"""
     traj = _load_trajectory(row)
@@ -261,6 +272,10 @@ def row_to_next_action_records(row: dict) -> list[dict]:
         return []
     steps = _load_source_steps(row, steps)
 
+    # 收集轨迹中所有 mcp__* 工具，动态补 schema
+    mcp_names = {s.get("tool") for s in steps if isinstance(s.get("tool"), str) and s["tool"].startswith("mcp__")}
+    tools = OPENAI_TOOLS + [_mcp_tool_schema(n) for n in sorted(mcp_names)]
+
     records = []
     prior_messages: list[dict[str, str]] = []
     base_metadata = _score_metadata(row)
@@ -271,7 +286,7 @@ def row_to_next_action_records(row: dict) -> list[dict]:
         records.append(
             {
                 "messages": messages,
-                "tools": OPENAI_TOOLS,
+                "tools": tools,
                 "metadata": {
                     **base_metadata,
                     "source": "claude_code",
@@ -294,7 +309,7 @@ def row_to_next_action_records(row: dict) -> list[dict]:
         records.append(
             {
                 "messages": messages,
-                "tools": OPENAI_TOOLS,
+                "tools": tools,
                 "metadata": {
                     **base_metadata,
                     "source": "claude_code",
@@ -347,6 +362,14 @@ def export(
     if "faithfulness_score" in df.columns:
         df = df[df["faithfulness_score"] >= min_faithfulness]
     filtered = df[df["avg_score"] >= min_score]
+    # 跨批次去重：同一 session 同一任务可能被多次蒸馏，只保留评分最高的一条
+    dedup_cols = [c for c in ("session_file", "human_text") if c in filtered.columns]
+    if dedup_cols:
+        before_dedup = len(filtered)
+        filtered = filtered.sort_values("avg_score", ascending=False).drop_duplicates(subset=dedup_cols, keep="first")
+        removed = before_dedup - len(filtered)
+        if removed:
+            print(f"  去重：移除 {removed} 条重复 trace（保留评分最高版本）")
     skipped_tokens = 0
     skipped_dangerous = 0
     count = 0

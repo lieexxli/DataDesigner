@@ -78,6 +78,8 @@ class DistilledTrajectory(BaseModel):
 
 # ── Prompts ───────────────────────────────────────────────────────────────────
 
+# 蒸馏系统提示：定义模型角色，要求把真实 trace 清洗为自包含 SFT 训练样本，
+# 严格保留原始工具调用顺序和参数，禁止虚构内容，并规范化隐私占位符路径。
 DISTILL_SYSTEM_PROMPT = """\
 You are cleaning real Claude Code agent session chunks into high-quality SFT training data.
 
@@ -95,19 +97,22 @@ STRICT RULES:
 - result: keep the real result; summarize to ≤ 20 lines if longer.
 - conclusion: standalone summary of what was accomplished.
 - Do NOT invent file paths, commands, APIs, or code not present in the real data.
-- PRIVACY: input data contains <USER> and <REDACTED> placeholders replacing sensitive info.
-  Do NOT preserve these placeholders literally, but do preserve the original path structure:
-  - File paths: replace only the user-home prefix with "~/".
-    Examples:
+- CRITICAL PRIVACY RULE: The strings <USER> and <REDACTED> MUST NEVER appear anywhere in your output.
+  Any occurrence of these exact strings is a hard validation failure that discards this sample.
+  Replace them as follows — no exceptions, including in result summaries and conclusion:
+  - File paths with <USER>: replace the user-home prefix with "~/".
     C:/Users/<USER>/Downloads/project/foo.py -> ~/Downloads/project/foo.py
     C:\\Users\\<USER>\\Downloads\\project\\foo.py -> ~/Downloads/project/foo.py
     /home/<USER>/project/foo.py -> ~/project/foo.py
-  - Do NOT simplify, rename, or invent directory names. Keep Downloads/project2025/foo as Downloads/project2025/foo.
+    C--Users-<USER>-Downloads-project -> C--Users-user-Downloads-project
+  - Do NOT simplify or rename directory names. Keep Downloads/project2025/foo as-is.
   - Never use /home/user/..., C:/Users/..., or any absolute system path.
-  - API keys / tokens marked <REDACTED>: use a placeholder variable name like $API_KEY or omit from args
-  - Never reconstruct or guess the original real values.
+  - <REDACTED> tokens: replace with $API_KEY or omit entirely.
+  - Never reconstruct or guess real values.
 """
 
+# 蒸馏用户提示：把原始 session chunk（任务描述、工具调用序列、最终回复）
+# 填入模板，要求输出结构化 DistilledTrajectory，工具调用数必须与原始一致。
 DISTILL_PROMPT = """\
 Clean this real Claude Code session chunk into a training example.
 
@@ -122,8 +127,14 @@ Final response:
 </real_session>
 
 Produce a clean DistilledTrajectory. The {{ num_tools }} tool call(s) must all be preserved.
+
+For each step's reasoning field: if the step has a "thinking" field, use it as your primary source —
+summarize the actual decision process into one clear sentence. Do not copy thinking verbatim.
+If no thinking is present, infer the reasoning from the tool call and its context.
 """
 
+# Judge 系统提示：定义评估角色，说明最终导出使用原始 trace 的工具/参数/结果，
+# judge 只评估蒸馏叙述（task_description、逐步 reasoning、conclusion）的质量。
 JUDGE_SYSTEM_PROMPT = """\
 You are evaluating distilled Claude Code agent trajectories for SFT training quality.
 The final exported tool name, arguments, and tool result come from the original trace,
@@ -131,6 +142,8 @@ not from the distilled step fields. Judge the distilled narration: task_descript
 per-step reasoning, and conclusion, against the source action sequence.
 """
 
+# Judge 用户提示：提供原始任务和蒸馏结果，要求按 faithfulness/standalone/
+# reasoning_quality/training_utility 四个维度逐一打分。
 JUDGE_PROMPT = """\
 Evaluate this distilled trajectory as SFT training data.
 
@@ -154,13 +167,18 @@ JUDGE_SCORES = [
             "Check that the task_description matches the real user goal, each reasoning sentence explains "
             "the corresponding source action, the conclusion matches what the trace accomplished, "
             "and the distilled step count/tool order is consistent with the source. "
-            "Do not over-focus on distilled args/results: final export uses args/results from the original trace."
+            "Do not over-focus on distilled args/results: final export uses args/results from the original trace.\n\n"
+            "CRITICAL — conclusion verification: the conclusion must only state what is directly evidenced by the "
+            "tool outputs in the trace. If the conclusion references a file path, artifact name, directory, or "
+            "numerical result that does NOT appear in any tool result, penalize heavily (score ≤ 2). "
+            "A conclusion that summarizes an incomplete or truncated session as if it succeeded is also a "
+            "faithfulness failure."
         ),
         options={
-            4: "Narration is fully faithful: task, reasoning, tool order, and conclusion all match the source trace.",
-            3: "Mostly faithful; only minor wording or summarization issues in narration.",
-            2: "Noticeable mismatch in task, reasoning, conclusion, or step/tool alignment.",
-            1: "Major mismatch; narration describes a substantially different workflow.",
+            4: "Fully faithful: task, reasoning, tool order, and conclusion all match source trace evidence.",
+            3: "Mostly faithful; minor wording or summarization issues, conclusion stays within trace evidence.",
+            2: "Conclusion references artifacts/paths/results not seen in tool outputs, OR noticeable step mismatch.",
+            1: "Major mismatch; conclusion fabricates outcomes or narration describes a different workflow.",
             0: "Fabricated or unrelated narration.",
         },
     ),
@@ -365,6 +383,15 @@ def build_config(
             dtype="bool",
         )
     )
+    config.add_column(
+        dd.ExpressionColumnConfig(
+            name="avg_score",
+            expr=(
+                "{{ ((faithfulness_score + standalone_score + reasoning_quality_score + training_utility_score) / 4) | round(2) }}"
+            ),
+            dtype="float",
+        )
+    )
 
     return config
 
@@ -374,6 +401,11 @@ _PRIVACY_PATTERNS = [
     (
         re.compile(r"(?i)(api[_-]?key|secret|password)\s*[=:]\s*['\"][A-Za-z0-9_/+.=-]{20,}['\"]"),
         "API key literal value leaked",
+    ),
+    # UUID 格式 key 前缀泄露（如 Ark/Volcengine key：8 位 hex + dash）
+    (
+        re.compile(r"(?i)(?:api[_-]?key|secret|token|password|auth)\b[^'\"\n]{0,40}[0-9a-f]{8}-"),
+        "UUID-format API key segment leaked",
     ),
     # 输出里不应出现 <USER> 占位符（LLM 应已归一化为合理路径）
     (re.compile(r"<USER>"), "raw <USER> placeholder not normalized"),
@@ -451,6 +483,12 @@ def build_arg_parser() -> ArgumentParser:
         default=0.5,
         help="丢弃空/无信息 tool result 占比超过此阈值的 chunk（默认 0.5）",
     )
+    p.add_argument(
+        "--dataset-name",
+        type=str,
+        default=None,
+        help="指定 dataset 名称（用于断点续传，默认自动生成时间戳）",
+    )
     return p
 
 
@@ -481,7 +519,7 @@ def main() -> None:
         sampling_strategy=sampling,
         selection_strategy=selection,
     )
-    ts = f"{datetime.now().strftime('%m%d_%H%M')}_{args.num_records}"
+    ts = args.dataset_name or f"{datetime.now().strftime('%m%d_%H%M')}_{args.num_records}"
     designer = DataDesigner(artifact_path=args.artifact_path)
 
     if args.preview:

@@ -46,7 +46,8 @@ _BG_TASK_RE = re.compile(r"^Command running in background with ID: \w+")
 
 _SK_TOKEN_RE = re.compile(r"\bsk-[A-Za-z0-9]{20,}")
 _API_KEY_RE = re.compile(
-    r"(?i)((?:api[_-]?key|token|secret|auth|password|passwd|credential)\s*[=:]\s*['\"]?)([A-Za-z0-9_/+.=-]{20,})"
+    r"(?i)((?:api[_-]?key|token|secret|auth|password|passwd|credential)\s*[=:]\s*['\"]?)"
+    r"([A-Za-z0-9_/+.=-]{20,}|[0-9a-f]{8}-[0-9a-f]{1,})"
 )
 # Windows 路径里的用户名：C:\Users\<name>\  或  /home/<name>/
 _WIN_USER_RE = re.compile(r"(?i)(C:\\\\Users\\\\|C:/Users/)([^/\\\s]{1,40})([/\\])")
@@ -58,11 +59,28 @@ _SYSTEM_USERNAME = Path.home().name  # 当前系统用户名，用于精确替�
 _RERUN_TAG_RE = re.compile(r"\s*\[rerun:\s*\w+\]", re.IGNORECASE)
 # MinGW/WSL 风格路径：/c/Users/xxx/ 或 /c/Users/<USER>/ → ~/
 _C_DRIVE_RE = re.compile(r"/c/Users/(?:[^/\s]{1,40}|<USER>)/", re.IGNORECASE)
+# system-reminder 标签泄漏进工具结果（框架内部消息，不应进入训练数据）
+_SYSTEM_REMINDER_RE = re.compile(r"<system-reminder>.*?</system-reminder>", re.DOTALL)
+
+# session 被平台截断时的 final_text 特征（结论不可信，整条 segment 丢弃）
+_TRUNCATED_FINAL_MARKERS: tuple[str, ...] = (
+    "you've hit your limit",
+    "you have hit your limit",
+    "resets at",
+    "usage limit reached",
+    "context window full",
+)
+
+
+def _is_truncated_session(final_text: str) -> bool:
+    low = final_text.lower()
+    return any(m in low for m in _TRUNCATED_FINAL_MARKERS)
 
 
 def clean_result(text: str) -> str:
     """清理工具调用 result 里的框架内部噪声。"""
     text = _RERUN_TAG_RE.sub("", text)
+    text = _SYSTEM_REMINDER_RE.sub("", text)
     # /c/Users/<USER>/ 或 /c/ → ~/（已脱敏后归一化路径风格）
     text = _C_DRIVE_RE.sub("~/", text)
     return text.strip()
@@ -101,6 +119,9 @@ def desensitize(text: str) -> str:
 # ── 数据结构 ──────────────────────────────────────────────────────────────────
 
 
+_THINKING_TRUNCATE = 1000  # 保留 thinking 的最大字符数
+
+
 @dataclass
 class ToolExchange:
     """一次工具调用及其结果。"""
@@ -109,6 +130,7 @@ class ToolExchange:
     name: str
     args: dict
     result: str
+    thinking: str = ""
 
 
 @dataclass
@@ -236,7 +258,11 @@ def parse_session(path: Path) -> list[Segment]:
         # 收集此 segment 内的所有工具调用和最终回复
         exchanges: list[ToolExchange] = []
         final_text = ""
-        pending: dict[str, dict] = {}  # tool_use_id -> {name, args, reasoning}
+        pending: dict[str, dict] = {}  # tool_use_id -> {name, args, reasoning, thinking}
+        # thinking/text/tool_use 在 Claude Code session 里是连续的独立 assistant 消息，
+        # 必须跨消息保持状态，在 tool_use 消费后才重置。
+        current_reasoning = ""
+        current_thinking = ""
         j = i + 1
 
         while j < len(lines):
@@ -248,13 +274,14 @@ def parse_session(path: Path) -> list[Segment]:
                 if not isinstance(content, list):
                     j += 1
                     continue
-                current_reasoning = ""
                 for block in content:
                     if not isinstance(block, dict):
                         continue
                     btype = block.get("type")
                     if btype == "thinking":
-                        pass  # 跳过内部思考
+                        t = block.get("thinking", "").strip()
+                        if t:
+                            current_thinking = t[:_THINKING_TRUNCATE]
                     elif btype == "text":
                         t = block.get("text", "").strip()
                         if t:
@@ -265,8 +292,10 @@ def parse_session(path: Path) -> list[Segment]:
                             "name": block.get("name", ""),
                             "args": block.get("input") or {},
                             "reasoning": current_reasoning,
+                            "thinking": current_thinking,
                         }
                         current_reasoning = ""
+                        current_thinking = ""
 
             elif mtype == "user":
                 raw2 = m.get("message", {}).get("content", "")
@@ -288,6 +317,7 @@ def parse_session(path: Path) -> list[Segment]:
                                                 name=tc["name"],
                                                 args=tc["args"],
                                                 result=clean_result(_result_from_block(block)),
+                                                thinking=tc.get("thinking", ""),
                                             )
                                         )
                         # 同一条 user 消息里是否还附带了新的文本请求
@@ -305,7 +335,7 @@ def parse_session(path: Path) -> list[Segment]:
 
             j += 1
 
-        if exchanges:
+        if exchanges and not _is_truncated_session(final_text):
             segments.append(
                 Segment(
                     human_text=human_text.strip(),
@@ -417,6 +447,7 @@ def extract_chunks(
                     "result": e.result[:800],
                     "result_truncated": len(e.result) > 800,
                     "result_original_chars": len(e.result),
+                    **({"thinking": e.thinking} if e.thinking else {}),
                 }
                 for e in seg.exchanges
             ],

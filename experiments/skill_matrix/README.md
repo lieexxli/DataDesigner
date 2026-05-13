@@ -1,41 +1,24 @@
 # Claude Code Next-Action SFT
 
-本实验把真实 Claude Code 会话转换成 OpenAI-compatible next-action SFT 训练数据。
-
-目标刻意收窄：
+把真实 Claude Code 会话转换成 OpenAI-compatible next-action SFT 训练数据。
 
 > Claude Code trace in, next-action training data out.
 
-本实验不做通用 agent 数据集，不做合成技能矩阵，也不做多格式导出系统。
-
 ## 产品边界
 
-本实验只解决一个窄问题：
+解决一个问题：
 
 ```text
 把 Claude Code session trace 转成可训练的 next-action SFT JSONL。
 ```
 
-输入、输出和质量目标都围绕这个问题收敛：
-
 - 输入只支持 Claude Code 本地 JSONL session trace
 - 输出主产物只定义为 `next_action_openai_tools.jsonl`
 - 训练目标只覆盖下一步 assistant action，不覆盖环境返回
-- 质量目标是“格式有效、轨迹忠实、上下文自包含、隐私安全”
-- 真实 trace 被视为行为模仿来源，不被视为最优 agent 策略
+- 质量目标是"格式有效、轨迹忠实、上下文自包含、隐私安全"
 - 最终导出的 `tool` / `args` / `result` 来自原始 trace；LLM 只负责清洗任务描述、步骤理由和最终总结
 
-本实验明确不承诺：
-
-- 训练通用 coding agent
-- 证明 agent 任务成功率提升
-- 生成最优工具调用策略
-- 产出 preference / RL / eval 数据
-- 兼容任意 agent trace 格式
-
 ## 训练目标
-
-训练目标是：
 
 ```text
 conversation state -> next assistant action
@@ -80,7 +63,7 @@ record 3: system + user + call/result 1-2 -> assistant tool call 3
 record 4: system + user + call/result 1-3 -> assistant final response
 ```
 
-所以，“样本独立”指的是每一行 JSONL 都是自包含的；并不是说每一行都没有历史上下文。
+每条样本的训练目标始终是该行里的最后一条 assistant 消息。
 
 ## 输出数据集
 
@@ -189,46 +172,6 @@ next_action_openai_tools.jsonl
 }
 ```
 
-每条样本的训练目标始终是该行里的最后一条 assistant 消息。
-
-## 最终数据产物能做什么
-
-`next_action_openai_tools.jsonl` 用于训练模型在 Claude Code 风格上下文里预测下一步 assistant action。
-
-给定：
-
-```text
-system prompt
-user request
-历史 assistant tool_call
-历史 tool result
-```
-
-模型学习输出：
-
-```text
-assistant.tool_calls
-```
-
-或最终：
-
-```text
-assistant.content
-```
-
-适合的用途：
-
-- 工具调用 SFT：学习 Claude Code 工具名、参数结构和 OpenAI-compatible tool call 形态
-- agent runtime 冷启动：让模型先具备基本的多轮工具调用能力
-- 数据审计：分析真实会话里的工具分布、平均步数和任务类型
-
-不适合的用途：
-
-- 证明模型具备更强的完整任务解决能力
-- 学习“最优”工具策略
-- 替代偏好数据、RL 或独立评测集
-- 训练模型生成 `tool` role 消息
-
 ## 训练时如何使用
 
 训练时使用 `messages` 和 `tools`。训练框架需要支持 OpenAI-compatible tool calls，或者能把它们映射到目标模型自己的 chat template。
@@ -247,7 +190,7 @@ assistant.content
 
 faithfulness 独立门槛的原因：faithfulness=0（工具顺序错乱）的样本即使其他维度高，均值仍可能达标，但这类样本对训练有害。
 
-推荐 loss 策略：
+### 推荐 loss 策略
 
 ```text
 system/user/tool/历史 assistant turn: mask 掉
@@ -261,9 +204,7 @@ system/user/tool/历史 assistant turn: mask 掉
 
 不要训练模型生成 `tool` role 消息。`tool` role 是环境观察，不是模型输出。
 
-如果训练框架不支持按 turn 做 loss mask，也可以做普通 chat SFT，但它可能同时训练历史 assistant turn，next-action 学习会不够精确。
-
-推理时 runtime 应该这样闭环：
+### 推理闭环
 
 ```text
 1. 把 messages + tools 传给模型
@@ -281,8 +222,6 @@ system/user/tool/历史 assistant turn: mask 掉
 docs/assets/recipes/trace_ingestion/agent_rollout_distillation.py
 ```
 
-但产品目标不同：
-
 | | 官方 recipe | 本实验 |
 |---|---|---|
 | 输入 | agent rollout traces | Claude Code session traces |
@@ -291,11 +230,9 @@ docs/assets/recipes/trace_ingestion/agent_rollout_distillation.py
 | 训练目标 | 回答用户 | 预测下一次工具调用或最终回复 |
 | 工具调用 | 作为蒸馏依据 | 作为主要训练目标 |
 
-一句话：
-
 ```text
 官方 recipe: trace -> good answer
-本实验: trace -> next action
+本实验:     trace -> next action
 ```
 
 ## 流程
@@ -318,9 +255,38 @@ export_sft.py
       -> next_action_openai_tools.jsonl
 ```
 
-DataDesigner 主要列：
+### distill_traces.py 详细流程
 
-chunks.parquet 新增列：
+`main()` 调用 DataDesigner 之前先做两层预过滤：
+
+1. **空结果过滤**：丢弃 `empty_result_ratio > --max-empty-ratio`（默认 0.5）的 chunk
+2. **步数梯度降权**（`_downsample_short`）：1 步保留 10%，2 步 20%，3 步 30%，4 步 40%，≥5 步全保留，避免大量单步 trace 主导训练数据
+
+之后由 `build_config` 声明 DataDesigner 列，依赖顺序自动推导，按序执行：
+
+| 步骤 | 列名 | 类型 | 作用 |
+|---|---|---|---|
+| 1 | `distilled_trajectory` | LLMStructured | chunk → 结构化轨迹（task / plan / steps / conclusion） |
+| 2 | `quality` | LLMJudge | 独立模型对蒸馏结果打 4 个维度分，避免自评偏差 |
+| 3 | `trajectory_validation` | Validation | 程序化：step count、工具名顺序、必填 args 校验 |
+| 4 | `*_score` | Expression | 从 quality 展平出 4 个独立评分列 |
+| 5 | `sft_instruction` | Expression | 展平 task_description，方便人工浏览 |
+| 6 | `privacy_validation` | Validation | 程序化：检查 `<USER>` / `<REDACTED>` 是否残留 |
+| 7 | `hard_rules_passed` | Expression | trajectory_valid AND privacy_valid |
+| 7 | `recommended_for_sft` | Expression | hard_rules AND 三个分维度 ≥ 3 |
+| 7 | `avg_score` | Expression | 四维均值 |
+
+跑完后内联调用 `export_sft.export()`，一次命令产出 `dataset.jsonl`、`dataset.csv`、`next_action_openai_tools.jsonl` 全部产物。
+
+### export_sft.py 详细流程
+
+`export()` 三步：
+
+1. **过滤**：`hard_rules_passed` → `faithfulness_score >= min_faithfulness`（独立硬门槛，防止工具顺序错乱的样本靠均值蒙混过关）→ `avg_score >= min_score`
+2. **展开**：一条 trace → N+1 条记录。逐步累积历史对话，每次把当前决策点的 tool_call 追加到末尾作为训练目标，最后加一条 `final_response`。**`tool/args/result` 来自原始 `exchanges_json`，只有 `reasoning` 来自蒸馏结果**，两者在导出时合并。
+3. **逐条过滤**：危险命令（`rm -rf`、`git reset --hard` 等）默认跳过，可用 `--include-dangerous-command` 导出；超长样本可用 `--max-tokens` 截断。
+
+### chunks.parquet 列
 
 | 列 | 含义 |
 |---|---|
@@ -328,7 +294,7 @@ chunks.parquet 新增列：
 | `num_truncated_results` | 被截断的 tool result 数量 |
 | `max_result_original_chars` | 该 trace 中最长 tool result 的原始字符数 |
 
-DataDesigner 主要列：
+### dataset.jsonl 列
 
 | 列 | 含义 |
 |---|---|
@@ -340,12 +306,36 @@ DataDesigner 主要列：
 | `standalone_score` | 任务描述是否自包含 |
 | `reasoning_quality_score` | 步骤理由是否有训练价值 |
 | `training_utility_score` | 轨迹是否值得用于训练 |
+| `avg_score` | 四个评分维度的算术均值 |
 | `hard_rules_passed` | 轨迹校验和隐私校验是否都通过 |
 | `recommended_for_sft` | 硬规则通过且质量分达标 |
 
 ## 预处理
 
 `extract_traces.py` 默认读取 `~/.claude/projects` 下的 Claude Code JSONL 会话。
+
+### 处理流程
+
+```text
+~/.claude/projects/**/*.jsonl
+    │
+    ├─ parse_session()
+    │   状态机逐行扫描：遇到真实 user 请求开一个新 Segment，
+    │   向后收集 assistant reasoning + tool_use，
+    │   配对对应的 tool_result，直到下一个真实请求出现为止。
+    │   过滤掉用户拒绝的工具调用和后台调度消息。
+    │
+    ├─ _collect_segments()
+    │   遍历所有 .jsonl，跳过 subagents/（默认），
+    │   过滤工具调用数不足 --min-tools 或
+    │   空结果比例超过 --max-empty-ratio 的 segment。
+    │
+    └─ extract_chunks()
+        每个 Segment → 一行：
+        exchanges_json 是工具调用序列 JSON 字符串，result 截断到 800 字符，
+        整体过 desensitize + clean_result，附上质量信号列。
+        写成 output/chunks/chunks.parquet。
+```
 
 每个 chunk 表示一次用户任务：
 
@@ -355,18 +345,20 @@ exchanges       N 次工具调用：reasoning + tool + args + result
 final_text      assistant 最终回复
 ```
 
-噪声过滤：
+### 噪声过滤
 
 - 丢弃用户拒绝/中断的工具调用
 - 丢弃后台命令调度消息
 - 保留真实工具报错，因为 error recovery 是有价值的训练信号
 - `--max-empty-ratio`：丢弃空/无信息 tool result（如 `(Bash completed with no output)`）占比超过阈值的 trace，默认 1.0（不过滤），蒸馏阶段默认 0.5
 
-隐私清洗：
+### 隐私清洗
+
+`exchanges_raw` 先序列化成字符串再整体脱敏，覆盖 args 里的路径，无需逐字段处理。
 
 | 敏感内容 | 处理方式 |
 |---|---|
-| 路径中的用户名 | 预处理阶段替换为 `<USER>`，蒸馏阶段归一化 |
+| 路径中的用户名 | 预处理阶段替换为 `<USER>`，蒸馏阶段归一化为 `~/` |
 | `sk-...` token | `sk-<REDACTED>` |
 | API key 字面量赋值 | `<REDACTED>` |
 | DataDesigner rerun 标签 | 删除 |
@@ -375,8 +367,6 @@ final_text      assistant 最终回复
 `subagents/` 下的子代理会话默认跳过。需要包含时加 `--include-subagents`。
 
 ## 快速开始
-
-从本目录运行：
 
 ```bash
 cd experiments/skill_matrix
@@ -396,29 +386,29 @@ uv run analyze_traces.py
 uv run extract_traces.py --output-format chunks --stats
 ```
 
-蒸馏 3 条 Claude Code chunks，并导出 OpenAI-compatible next-action records：
+蒸馏 10 条 Claude Code chunks 并导出 next-action records：
 
 ```bash
-uv run distill_traces.py --num-records 3 --shuffle
+uv run distill_traces.py --num-records 10 --shuffle
 ```
 
 从已有 DataDesigner 输出目录重新导出：
 
 ```bash
 uv run export_sft.py \
-  --input output/distilled/0513_1832 \
-  --output output/distilled/0513_1832/next_action_openai_tools.jsonl
+  --input output/distilled/<timestamp> \
+  --output output/distilled/<timestamp>/next_action_openai_tools.jsonl
 
 # 调整质量门槛和长度限制
 uv run export_sft.py \
-  --input output/distilled/0513_1832 \
+  --input output/distilled/<timestamp> \
   --min-score 3.5 \
   --min-faithfulness 3 \
   --max-tokens 8192
 
 # 默认跳过危险 shell 命令；如需审计这些样本，可显式导出
 uv run export_sft.py \
-  --input output/distilled/0513_1832 \
+  --input output/distilled/<timestamp> \
   --include-dangerous-command
 ```
 
@@ -429,8 +419,6 @@ uv run export_sft.py \
 ```text
 output/distilled/<timestamp>/
 ```
-
-重要文件：
 
 | 文件 | 含义 |
 |---|---|

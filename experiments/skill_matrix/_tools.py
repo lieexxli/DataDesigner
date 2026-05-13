@@ -44,7 +44,28 @@ TOOLS = [
     "CronCreate",
     "CronDelete",
     "CronList",
+    "ScheduleWakeup",
 ]
+
+
+def _is_known_tool(tool: str | None) -> bool:
+    return tool in TOOL_REQUIRED_ARGS or (isinstance(tool, str) and tool.startswith("mcp__"))
+
+
+# 这些工具本身不产生实质性输出，result 为空是正常行为，不应触发校验错误。
+_TOOLS_WITH_OPTIONAL_RESULT: frozenset[str] = frozenset(
+    {
+        "ToolSearch",
+        "EnterPlanMode",
+        "ExitPlanMode",
+        "EnterWorktree",
+        "ExitWorktree",
+        "TaskList",
+        "ListMcpResourcesTool",
+        "ScheduleWakeup",
+    }
+)
+
 
 TOOL_REQUIRED_ARGS: dict[str, set[str]] = {
     "Bash": {"command"},
@@ -77,6 +98,7 @@ TOOL_REQUIRED_ARGS: dict[str, set[str]] = {
     "CronCreate": {"prompt"},
     "CronDelete": {"task_id"},
     "CronList": set(),
+    "ScheduleWakeup": {"delaySeconds", "prompt", "reason"},
 }
 
 TOOL_SIGNATURES = "\n".join(
@@ -116,6 +138,7 @@ TOOL_ALL_ARGS: dict[str, list[str]] = {
     "CronCreate": ["prompt"],
     "CronDelete": ["task_id"],
     "CronList": [],
+    "ScheduleWakeup": ["delaySeconds", "prompt", "reason"],
 }
 
 # ── Pydantic schema ───────────────────────────────────────────────────────────
@@ -263,7 +286,7 @@ def normalize_home_paths(value: Any) -> Any:
 
 def _validate_step(index: int, step: dict[str, Any], errors: list[str]) -> None:
     tool = step.get("tool")
-    if tool not in TOOL_REQUIRED_ARGS:
+    if not _is_known_tool(tool):
         errors.append(f"step {index} has unknown tool: {tool!r}")
         return
     if not isinstance(step.get("reasoning"), str) or not step["reasoning"].strip():
@@ -271,6 +294,8 @@ def _validate_step(index: int, step: dict[str, Any], errors: list[str]) -> None:
     if not isinstance(step.get("result"), str) or not step["result"].strip():
         errors.append(f"step {index} result must be a non-empty string")
 
+    if tool not in TOOL_REQUIRED_ARGS:
+        return  # mcp__* — skip args validation
     args = _normalize_args(step.get("args"))
     if args is None:
         errors.append(f"step {index} args must be a JSON object")
@@ -285,7 +310,7 @@ def _validate_step(index: int, step: dict[str, Any], errors: list[str]) -> None:
 
 def _validate_distilled_step_metadata(index: int, step: dict[str, Any], errors: list[str]) -> None:
     tool = step.get("tool")
-    if tool not in TOOL_REQUIRED_ARGS:
+    if not _is_known_tool(tool):
         errors.append(f"step {index} has unknown tool: {tool!r}")
     if not isinstance(step.get("reasoning"), str) or not step["reasoning"].strip():
         errors.append(f"step {index} reasoning must be a non-empty string")
@@ -293,11 +318,14 @@ def _validate_distilled_step_metadata(index: int, step: dict[str, Any], errors: 
 
 def _validate_source_step(index: int, step: dict[str, Any], errors: list[str]) -> None:
     tool = step.get("tool")
-    if tool not in TOOL_REQUIRED_ARGS:
+    if not _is_known_tool(tool):
         errors.append(f"source step {index} has unknown tool: {tool!r}")
         return
-    if not isinstance(step.get("result"), str) or not step["result"].strip():
-        errors.append(f"source step {index} result must be a non-empty string")
+    if tool not in _TOOLS_WITH_OPTIONAL_RESULT:
+        if not isinstance(step.get("result"), str) or not step["result"].strip():
+            errors.append(f"source step {index} result must be a non-empty string")
+    if tool not in TOOL_REQUIRED_ARGS:
+        return  # mcp__* — skip args validation
     args = _normalize_args(step.get("args"))
     if args is None:
         errors.append(f"source step {index} args must be a JSON object")
