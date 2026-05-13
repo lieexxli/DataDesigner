@@ -425,6 +425,8 @@ def build_arg_parser() -> ArgumentParser:
         default=0.1,
         help="步数梯度系数：1步保留1x，2步保留2x，3步保留3x，4步保留4x，>=5步全保留（默认0.1）",
     )
+    p.add_argument("--min-faithfulness", type=int, default=3, help="faithfulness 独立硬门槛（0-4）")
+    p.add_argument("--max-tokens", type=int, default=None, help="丢弃超过此 token 数的样本（粗估：4 chars/token）")
     return p
 
 
@@ -477,6 +479,8 @@ def main() -> None:
         Path(results.artifact_storage.final_dataset_path),
         sft_path,
         min_score=3.0,
+        min_faithfulness=args.min_faithfulness,
+        max_tokens=args.max_tokens,
     )
 
     print(f"Saved to : {base}")

@@ -70,7 +70,7 @@ next_action_openai_tools.jsonl
 | 字段 | 是否用于训练 | 含义 |
 |---|---:|---|
 | `messages` | 是 | 对话前缀 + 当前要训练的 assistant action |
-| `tools` | 是，取决于训练框架/chat template | Claude Code 工具的 OpenAI-compatible function schema |
+| `tools` | 是，取决于训练框架/chat template | Claude Code 工具的 OpenAI-compatible function schema（per-tool 精确参数，含 description） |
 | `metadata` | 否 | 筛选、审计、调试和溯源信息 |
 
 ### 工具调用样本示例
@@ -169,6 +169,19 @@ next_action_openai_tools.jsonl
 ## 训练时如何使用
 
 训练时使用 `messages` 和 `tools`。训练框架需要支持 OpenAI-compatible tool calls，或者能把它们映射到目标模型自己的 chat template。
+
+### 质量过滤
+
+`export_sft.py` 支持三层过滤，按顺序应用：
+
+| 过滤层 | 参数 | 默认值 | 说明 |
+|---|---|---|---|
+| 硬规则 | — | — | `hard_rules_passed=True`（轨迹校验 + 隐私校验） |
+| faithfulness 硬门槛 | `--min-faithfulness` | 3 | 工具顺序错乱的样本单独拦截，不参与均值摊薄 |
+| 均值软门槛 | `--min-score` | 3.0 | 4 个评分维度的算术均值 |
+| token 长度 | `--max-tokens` | 无限制 | 丢弃超过此 token 数的样本（粗估：4 chars/token） |
+
+faithfulness 独立门槛的原因：faithfulness=0（工具顺序错乱）的样本即使其他维度高，均值仍可能达标，但这类样本对训练有害。
 
 推荐 loss 策略：
 
@@ -320,6 +333,13 @@ uv run distill_traces.py --num-records 3 --shuffle
 uv run export_sft.py \
   --input output/distilled/0513_1832 \
   --output output/distilled/0513_1832/next_action_openai_tools.jsonl
+
+# 调整质量门槛和长度限制
+uv run export_sft.py \
+  --input output/distilled/0513_1832 \
+  --min-score 3.5 \
+  --min-faithfulness 3 \
+  --max-tokens 8192
 ```
 
 ## 输出文件

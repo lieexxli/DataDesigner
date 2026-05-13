@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import Any
 
 import pandas as pd
-from _tools import TOOL_REQUIRED_ARGS
+from _tools import TOOL_ALL_ARGS, TOOL_REQUIRED_ARGS
 
 SYSTEM_PROMPT = (
     "You are Claude Code, an AI coding assistant. "
@@ -38,34 +38,36 @@ SCORE_COLS = [
     "training_utility_score",
 ]
 
-_ARG_PROPERTIES: dict[str, dict[str, str]] = {
-    "command": {"type": "string"},
-    "description": {"type": "string"},
-    "file_path": {"type": "string"},
-    "old_string": {"type": "string"},
-    "new_string": {"type": "string"},
-    "content": {"type": "string"},
-    "pattern": {"type": "string"},
-    "path": {"type": "string"},
-    "prompt": {"type": "string"},
-    "subagent_type": {"type": "string"},
-    "skill": {"type": "string"},
-    "title": {"type": "string"},
-    "details": {"type": "string"},
-    "task_id": {"type": "string"},
-    "status": {"type": "string"},
-    "plan": {"type": "string"},
-    "server": {"type": "string"},
-    "uri": {"type": "string"},
-    "cell_id": {"type": "string"},
-    "url": {"type": "string"},
-    "query": {"type": "string"},
-    "operation": {"type": "string"},
-    "symbol": {"type": "string"},
-    "questions": {"type": "array"},
-    "dependencies": {"type": "array"},
+# 每个参数的类型和语义描述，供 per-tool schema 引用。
+_ARG_PROPERTIES: dict[str, dict[str, Any]] = {
+    "command": {"type": "string", "description": "Shell command to execute."},
+    "description": {"type": "string", "description": "Human-readable description of the command."},
+    "file_path": {"type": "string", "description": "Absolute path to the file."},
+    "old_string": {"type": "string", "description": "Exact string to replace (must be unique in the file)."},
+    "new_string": {"type": "string", "description": "Replacement string."},
+    "content": {"type": "string", "description": "File content to write."},
+    "pattern": {"type": "string", "description": "Glob or regex pattern."},
+    "path": {"type": "string", "description": "Directory or file path to operate on."},
+    "prompt": {"type": "string", "description": "Task prompt for the agent or cron job."},
+    "subagent_type": {"type": "string", "description": "Agent type to spawn (e.g. 'general-purpose')."},
+    "skill": {"type": "string", "description": "Skill name to invoke."},
+    "questions": {"type": "array", "items": {"type": "object"}, "description": "Questions to present to the user."},
+    "title": {"type": "string", "description": "Task title."},
+    "details": {"type": "string", "description": "Task description and acceptance criteria."},
+    "dependencies": {"type": "array", "items": {"type": "string"}, "description": "Task IDs this task depends on."},
+    "task_id": {"type": "string", "description": "Unique task identifier."},
+    "status": {"type": "string", "description": "New task status (e.g. 'completed', 'in_progress')."},
+    "plan": {"type": "string", "description": "Implementation plan to exit plan mode with."},
+    "server": {"type": "string", "description": "MCP server name."},
+    "uri": {"type": "string", "description": "MCP resource URI."},
+    "cell_id": {"type": "string", "description": "Notebook cell ID to edit."},
+    "url": {"type": "string", "description": "URL to fetch."},
+    "query": {"type": "string", "description": "Search or tool lookup query."},
+    "operation": {"type": "string", "description": "LSP operation type (e.g. 'definition', 'references')."},
+    "symbol": {"type": "string", "description": "Symbol name for LSP lookup."},
 }
 
+# 每个工具只暴露自己实际使用的参数，避免 schema 噪声。
 OPENAI_TOOLS = [
     {
         "type": "function",
@@ -74,13 +76,14 @@ OPENAI_TOOLS = [
             "description": f"Claude Code {tool} tool.",
             "parameters": {
                 "type": "object",
-                "properties": _ARG_PROPERTIES,
-                "required": sorted(required),
-                "additionalProperties": True,
+                "properties": {
+                    arg: _ARG_PROPERTIES[arg] for arg in TOOL_ALL_ARGS.get(tool, []) if arg in _ARG_PROPERTIES
+                },
+                "required": sorted(TOOL_REQUIRED_ARGS[tool]),
             },
         },
     }
-    for tool, required in TOOL_REQUIRED_ARGS.items()
+    for tool in TOOL_REQUIRED_ARGS
 ]
 
 
@@ -243,30 +246,50 @@ def row_to_next_action_records(row: dict) -> list[dict]:
 
 def load_dataset(input_path: Path) -> pd.DataFrame:
     if input_path.is_dir():
-        parquets = sorted(input_path.rglob("*.parquet"))
+        parquets = list(input_path.rglob("*.parquet"))
         if parquets:
-            return pd.read_parquet(parquets[-1])
-        jsonls = sorted(input_path.rglob("*.jsonl"))
-        return pd.read_json(jsonls[-1], lines=True)
+            return pd.read_parquet(max(parquets, key=lambda p: p.stat().st_mtime))
+        jsonls = list(input_path.rglob("*.jsonl"))
+        return pd.read_json(max(jsonls, key=lambda p: p.stat().st_mtime), lines=True)
     if str(input_path).endswith(".parquet"):
         return pd.read_parquet(input_path)
     return pd.read_json(input_path, lines=True)
 
 
-def export(input_path: Path, output_path: Path, min_score: float = 3.0) -> int:
+def _approx_tokens(messages: list[dict]) -> int:
+    """以 4 字符/token 粗估消息列表的 token 数。"""
+    return len(json.dumps(messages, ensure_ascii=False)) // 4
+
+
+def export(
+    input_path: Path,
+    output_path: Path,
+    min_score: float = 3.0,
+    min_faithfulness: int = 3,
+    max_tokens: int | None = None,
+) -> int:
     df = load_dataset(input_path)
     available = [c for c in SCORE_COLS if c in df.columns]
     df["avg_score"] = df[available].mean(axis=1) if available else 0.0
     if "hard_rules_passed" in df.columns:
         df = df[df["hard_rules_passed"]]
+    # faithfulness 独立硬门槛：工具顺序错乱的样本不参与均值摊薄
+    if "faithfulness_score" in df.columns:
+        df = df[df["faithfulness_score"] >= min_faithfulness]
     filtered = df[df["avg_score"] >= min_score]
+    skipped_tokens = 0
     count = 0
     output_path.parent.mkdir(parents=True, exist_ok=True)
     with output_path.open("w", encoding="utf-8") as out:
         for _, row in filtered.iterrows():
             for record in row_to_next_action_records(row.to_dict()):
+                if max_tokens and _approx_tokens(record["messages"]) > max_tokens:
+                    skipped_tokens += 1
+                    continue
                 out.write(json.dumps(record, ensure_ascii=False) + "\n")
                 count += 1
+    if skipped_tokens:
+        print(f"  跳过 {skipped_tokens} 条超长样本（>{max_tokens} tokens）")
     return count
 
 
@@ -275,9 +298,11 @@ def main() -> None:
     p.add_argument("--input", default="output/distilled", type=Path)
     p.add_argument("--output", default="output/next_action_openai_tools.jsonl", type=Path)
     p.add_argument("--min-score", type=float, default=3.0)
+    p.add_argument("--min-faithfulness", type=int, default=3, help="faithfulness 独立硬门槛（0-4）")
+    p.add_argument("--max-tokens", type=int, default=None, help="丢弃超过此 token 数的样本（粗估：4 chars/token）")
     args = p.parse_args()
 
-    n = export(args.input, args.output, args.min_score)
+    n = export(args.input, args.output, args.min_score, args.min_faithfulness, args.max_tokens)
     print(f"导出 {n} 条 → {args.output}")
     with args.output.open(encoding="utf-8") as f:
         first = f.readline()

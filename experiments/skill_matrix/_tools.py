@@ -83,6 +83,40 @@ TOOL_SIGNATURES = "\n".join(
     for tool in TOOLS
 )
 
+# 每个工具的完整参数列表（required + optional），用于生成精确的 per-tool schema。
+TOOL_ALL_ARGS: dict[str, list[str]] = {
+    "Bash": ["command", "description"],
+    "Read": ["file_path"],
+    "Edit": ["file_path", "old_string", "new_string"],
+    "Write": ["file_path", "content"],
+    "Glob": ["pattern", "path"],
+    "Grep": ["pattern", "path"],
+    "Agent": ["prompt", "subagent_type"],
+    "Skill": ["skill"],
+    "AskUserQuestion": ["questions"],
+    "TaskCreate": ["title", "details", "dependencies"],
+    "TaskGet": ["task_id"],
+    "TaskList": [],
+    "TaskStop": ["task_id"],
+    "TaskUpdate": ["task_id", "status"],
+    "ToolSearch": ["query"],
+    "EnterPlanMode": [],
+    "ExitPlanMode": ["plan"],
+    "EnterWorktree": [],
+    "ExitWorktree": [],
+    "ListMcpResourcesTool": [],
+    "ReadMcpResourceTool": ["server", "uri"],
+    "Monitor": ["command"],
+    "NotebookEdit": ["file_path", "cell_id"],
+    "PowerShell": ["command", "description"],
+    "WebSearch": ["query"],
+    "WebFetch": ["url"],
+    "LSP": ["operation", "symbol"],
+    "CronCreate": ["prompt"],
+    "CronDelete": ["task_id"],
+    "CronList": [],
+}
+
 # ── Pydantic schema ───────────────────────────────────────────────────────────
 
 
