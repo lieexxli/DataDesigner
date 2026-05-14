@@ -78,7 +78,7 @@ next_action_openai_tools.jsonl
 | 字段 | 是否用于训练 | 含义 |
 |---|---:|---|
 | `messages` | 是 | 对话前缀 + 当前要训练的 assistant action |
-| `tools` | 是，取决于训练框架/chat template | Claude Code 工具的 OpenAI-compatible function schema（per-tool 精确参数，含 description） |
+| `tools` | 是，取决于训练框架/chat template | 31 个 Claude Code 工具的 OpenAI-compatible function schema（per-tool 精确参数，含 description） |
 | `metadata` | 否 | 筛选、审计、调试和溯源信息 |
 
 ### 工具调用样本示例
@@ -273,8 +273,8 @@ export_sft.py
 | 5 | `sft_instruction` | Expression | 展平 task_description，方便人工浏览 |
 | 6 | `privacy_validation` | Validation | 程序化：检查 `<USER>` / `<REDACTED>` 是否残留 |
 | 7 | `hard_rules_passed` | Expression | trajectory_valid AND privacy_valid |
-| 7 | `recommended_for_sft` | Expression | hard_rules AND 三个分维度 ≥ 3 |
-| 7 | `avg_score` | Expression | 四维均值 |
+| 8 | `recommended_for_sft` | Expression | hard_rules AND 三个分维度 ≥ 3 |
+| 9 | `avg_score` | Expression | 四维均值 |
 
 跑完后内联调用 `export_sft.export()`，一次命令产出 `dataset.jsonl`、`dataset.csv`、`next_action_openai_tools.jsonl` 全部产物。
 
@@ -290,25 +290,32 @@ export_sft.py
 
 | 列 | 含义 |
 |---|---|
+| `human_text` | 用户问题（已脱敏） |
+| `exchanges_json` | 工具调用序列 JSON 字符串，每项含 reasoning / tool / args / result，result 截断到 800 字符 |
+| `final_text` | assistant 最终回复（已脱敏） |
+| `num_tools` | 工具调用次数 |
 | `empty_result_ratio` | 空/无信息 tool result 占该 trace 工具调用总数的比例，用于过滤调试噪声 trace |
 | `num_truncated_results` | 被截断的 tool result 数量 |
 | `max_result_original_chars` | 该 trace 中最长 tool result 的原始字符数 |
+| `session_file` | 来源 session 文件名 |
+| `project` | 来源项目目录名 |
 
 ### dataset.jsonl 列
 
 | 列 | 含义 |
 |---|---|
 | `distilled_trajectory` | 清洗后的任务、计划、工具步骤和结论 |
-| `quality` | LLM judge 输出 |
-| `trajectory_validation` | 程序化工具/schema 校验 |
-| `privacy_validation` | 程序化隐私泄漏检查 |
-| `faithfulness_score` | 蒸馏叙述是否忠实解释原始 trace 的任务、工具顺序和结论 |
-| `standalone_score` | 任务描述是否自包含 |
-| `reasoning_quality_score` | 步骤理由是否有训练价值 |
-| `training_utility_score` | 轨迹是否值得用于训练 |
+| `quality` | LLM judge 输出，含四维 reasoning + score |
+| `trajectory_validation` | 程序化工具/schema 校验（is_valid / error_count / error_messages） |
+| `privacy_validation` | 程序化隐私泄漏检查（is_valid / error_count / error_messages） |
+| `faithfulness_score` | 蒸馏叙述是否忠实解释原始 trace 的任务、工具顺序和结论（0-4） |
+| `standalone_score` | 任务描述是否自包含（0-4） |
+| `reasoning_quality_score` | 步骤理由是否有训练价值（0-4） |
+| `training_utility_score` | 轨迹是否值得用于训练（0-4） |
+| `sft_instruction` | distilled_trajectory.task_description 的展平，方便人工浏览 |
 | `avg_score` | 四个评分维度的算术均值 |
 | `hard_rules_passed` | 轨迹校验和隐私校验是否都通过 |
-| `recommended_for_sft` | 硬规则通过且质量分达标 |
+| `recommended_for_sft` | hard_rules_passed 且 faithfulness / standalone / training_utility 均 ≥ 3 |
 
 ## 预处理
 
