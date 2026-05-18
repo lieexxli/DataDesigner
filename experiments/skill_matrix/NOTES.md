@@ -82,7 +82,10 @@ conversation state -> next assistant action
   │  └─ API key 字面量赋值 → <REDACTED>                          │
   │                                                              │
   │  输出: output/chunks/chunks.parquet                          │
-  │  每行 = 一个 user task（human_text + exchanges_json + 质量信号）│
+  │  每行 = 一个 user task                                       │
+  │  （human_text + exchanges_json + final_text                  │
+  │   + 过滤/采样信号：num_tools / empty_result_ratio / ...      │
+  │   + 溯源：session_file / project）                           │
   └───────────────────────────────┬──────────────────────────────┘
                                   │
                                   ▼  distill_traces.py
@@ -106,11 +109,17 @@ conversation state -> next assistant action
   │  │ 3. trajectory_validation Validation（本地）              │ │
   │  │    step count、工具名顺序、必填 args 校验                  │ │
   │  ├─────────────────────────────────────────────────────────┤ │
-  │  │ 4. privacy_validation    Validation（本地）              │ │
+  │  │ 4. *_score               Expression（展平评分，4列）      │ │
+  │  │    faithfulness / standalone / reasoning / utility      │ │
+  │  ├─────────────────────────────────────────────────────────┤ │
+  │  │ 5. sft_instruction       Expression                     │ │
+  │  │    task_description 展平，方便人工浏览                    │ │
+  │  ├─────────────────────────────────────────────────────────┤ │
+  │  │ 6. privacy_validation    Validation（本地）              │ │
   │  │    检查 <USER> / <REDACTED> 是否残留                      │ │
   │  ├─────────────────────────────────────────────────────────┤ │
-  │  │ 5. *_score / avg_score   Expression（展平评分）           │ │
-  │  │    hard_rules_passed / recommended_for_sft              │ │
+  │  │ 7. hard_rules_passed / recommended_for_sft / avg_score  │ │
+  │  │    Expression（综合推荐）                                 │ │
   │  └─────────────────────────────────────────────────────────┘ │
   │                                                              │
   │  输出: output/distilled/<timestamp>/dataset.jsonl            │
@@ -134,6 +143,8 @@ conversation state -> next assistant action
   │                                                              │
   │  输出: output/distilled/<timestamp>/                         │
   │        next_action_openai_tools.jsonl  ← 推荐训练产物         │
+  │        badcase_summary.json            ← badcase 类型计数     │
+  │        badcase_examples.csv            ← 逐条失败原因归因      │
   └──────────────────────────────────────────────────────────────┘
 ```
 
@@ -318,7 +329,7 @@ uv run export_sft.py \
 | `analyze_traces.py` | 统计 chunks.parquet 的工具调用分布，辅助采样决策 |
 | `distill_traces.py` | DataDesigner 蒸馏主管道：LLMStructured + LLMJudge + Validation + Expression |
 | `export_sft.py` | 过滤 + 展开 → next_action_openai_tools.jsonl |
-| `_tools.py` | 工具注册表（29 个 Claude Code 工具）、Pydantic schema、轨迹校验函数 |
+| `_tools.py` | 工具注册表（31 个 Claude Code 工具）、Pydantic schema、轨迹校验函数 |
 | `tests/` | export_sft.py 的单元测试（工具调用格式、过滤逻辑） |
 | `output/chunks/` | 预处理结果（gitignored） |
 | `output/distilled/` | 蒸馏输出，按时间戳分目录（gitignored） |

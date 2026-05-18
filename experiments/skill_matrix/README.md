@@ -199,8 +199,10 @@ system/user/tool/历史 assistant turn: mask 掉
 
 最后一条 assistant turn 可能是：
 
-- `assistant.tool_calls`：训练模型选择工具并生成参数
-- `assistant.content`：训练模型给出最终回复
+- `assistant.tool_calls`：训练模型选择工具并生成参数；`content` 为空字符串，loss 只落在 tool_calls 上
+- `assistant.content`：训练模型给出最终回复（`target_type: final_response`）
+
+蒸馏生成的 per-step reasoning 保存在 `metadata.step_reasoning`，供审计使用，不进入训练 loss。
 
 不要训练模型生成 `tool` role 消息。`tool` role 是环境观察，不是模型输出。
 
@@ -276,15 +278,16 @@ export_sft.py
 | 8 | `recommended_for_sft` | Expression | hard_rules AND 三个分维度 ≥ 3 |
 | 9 | `avg_score` | Expression | 四维均值 |
 
-跑完后内联调用 `export_sft.export()`，一次命令产出 `dataset.jsonl`、`dataset.csv`、`next_action_openai_tools.jsonl` 全部产物。
+跑完后内联调用 `export_sft.export()` 和 `export_sft.generate_badcase_report()`，一次命令产出 `dataset.jsonl`、`dataset.csv`、`next_action_openai_tools.jsonl`、`badcase_summary.json`、`badcase_examples.csv` 全部产物。
 
 ### export_sft.py 详细流程
 
-`export()` 三步：
+`export()` 四步：
 
 1. **过滤**：`hard_rules_passed` → `faithfulness_score >= min_faithfulness`（独立硬门槛，防止工具顺序错乱的样本靠均值蒙混过关）→ `avg_score >= min_score`
-2. **展开**：一条 trace → N+1 条记录。逐步累积历史对话，每次把当前决策点的 tool_call 追加到末尾作为训练目标，最后加一条 `final_response`。**`tool/args/result` 来自原始 `exchanges_json`，只有 `reasoning` 来自蒸馏结果**，两者在导出时合并。
-3. **逐条过滤**：危险命令（`rm -rf`、`git reset --hard` 等）默认跳过，可用 `--include-dangerous-command` 导出；超长样本可用 `--max-tokens` 截断。
+2. **跨批次去重**：按 `session_file + human_text` 去重，保留评分最高的版本。同一条 session 任务被多次蒸馏时自动清理重复，避免训练集污染。
+3. **展开**：一条 trace → N+1 条记录。逐步累积历史对话，每次把当前决策点的 tool_call 追加到末尾作为训练目标，最后加一条 `final_response`。**`tool/args/result` 来自原始 `exchanges_json`，只有 `reasoning` 来自蒸馏结果**，两者在导出时合并。
+4. **逐条过滤**：危险命令（`rm -rf`、`git reset --hard` 等）默认跳过，可用 `--include-dangerous-command` 导出；超长样本可用 `--max-tokens` 截断。
 
 ### chunks.parquet 列
 
@@ -358,6 +361,7 @@ final_text      assistant 最终回复
 - 丢弃后台命令调度消息
 - 保留真实工具报错，因为 error recovery 是有价值的训练信号
 - `--max-empty-ratio`：丢弃空/无信息 tool result（如 `(Bash completed with no output)`）占比超过阈值的 trace，默认 1.0（不过滤），蒸馏阶段默认 0.5
+- 丢弃因平台使用量限制（"you've hit your limit"、"context window full" 等）被截断的 segment，这类 segment 的 `final_text` 不可信
 
 ### 隐私清洗
 
@@ -373,6 +377,8 @@ final_text      assistant 最终回复
 
 `subagents/` 下的子代理会话默认跳过。需要包含时加 `--include-subagents`。
 
+含必填参数缺失的 source step（如 `TaskCreate` 缺 `title`/`details`）的 segment 默认过滤，避免浪费蒸馏成本。需要保留时加 `--include-invalid-source-steps`。
+
 ## 快速开始
 
 ```bash
@@ -381,22 +387,25 @@ cd experiments/skill_matrix
 
 设置环境变量 `OPENROUTER_API_KEY`，或者从仓库根目录 `.env` 加载。
 
-统计已有 chunks：
-
-```bash
-uv run analyze_traces.py
-```
-
 把 Claude Code 会话预处理为 chunks：
 
 ```bash
 uv run extract_traces.py --output-format chunks --stats
 ```
 
+统计 chunks 分布（可选，辅助决策采样参数）：
+
+```bash
+uv run analyze_traces.py
+```
+
 蒸馏 10 条 Claude Code chunks 并导出 next-action records：
 
 ```bash
 uv run distill_traces.py --num-records 10 --shuffle
+
+# 指定名称可断点续传（进程中断后重跑同一命令会从上次停止处继续）
+uv run distill_traces.py --num-records 100 --shuffle --dataset-name my_run_v1
 ```
 
 从已有 DataDesigner 输出目录重新导出：
@@ -432,6 +441,8 @@ output/distilled/<timestamp>/
 | `dataset.jsonl` | 完整 DataDesigner 输出，含评分和校验 |
 | `dataset.csv` | 方便人工查看的 CSV |
 | `next_action_openai_tools.jsonl` | 推荐训练产物 |
+| `badcase_summary.json` | 各 badcase 类型计数，用于跨批次质量对比 |
+| `badcase_examples.csv` | 每条 badcase 的评分、类型和 Judge reasoning 摘要 |
 | `builder_config.json` | DataDesigner config 快照 |
 | `metadata.json` | 本次运行元数据 |
 
@@ -455,7 +466,7 @@ sum(num_tool_calls_per_trace + 1 if final response exists)
 | `extract_traces.py` | 解析 Claude Code sessions 为 chunks |
 | `distill_traces.py` | DataDesigner 蒸馏主管道 |
 | `_tools.py` | 工具注册表、Pydantic schema、轨迹校验 |
-| `export_sft.py` | 导出 OpenAI-compatible next-action JSONL |
-| `tests/` | 导出行为的单元测试 |
+| `export_sft.py` | 导出 OpenAI-compatible next-action JSONL；生成 badcase 报告 |
+| `tests/` | 导出行为 + 质量改进的单元测试 |
 | `output/chunks/` | 预处理结果，gitignored |
 | `output/distilled/` | 蒸馏结果，gitignored |

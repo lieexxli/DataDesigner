@@ -44,7 +44,7 @@ from data_designer.interface.data_designer import ResumeMode
 
 # ── 常量 ──────────────────────────────────────────────────────────────────────
 
-DEFAULT_ALIAS = "openrouter-text"
+DEFAULT_ALIAS = "deepseek-text"
 JUDGE_ALIAS = "openrouter-text"
 
 # ── Schema ────────────────────────────────────────────────────────────────────
@@ -72,7 +72,12 @@ class DistilledTrajectory(BaseModel):
     )
     conclusion: str = Field(
         ...,
-        description="Standalone final answer summarizing what was accomplished.",
+        description=(
+            "Standalone final answer summarizing what was accomplished. "
+            "ONLY include information directly evidenced by tool results. "
+            "If results were empty or failed, state that explicitly. "
+            "Do not invent paths, numbers, or facts not present in tool outputs."
+        ),
     )
 
 
@@ -97,6 +102,10 @@ STRICT RULES:
 - result: keep the real result; summarize to ≤ 20 lines if longer.
 - conclusion: standalone summary of what was accomplished.
 - Do NOT invent file paths, commands, APIs, or code not present in the real data.
+- conclusion: ONLY summarize what is directly evidenced by tool results in this trace.
+  If a tool call failed, returned empty, or was truncated, the conclusion MUST say so.
+  Do NOT state file paths, numbers, artifact names, repository names, metrics, dates, or
+  root causes that do not appear verbatim in any tool result. When in doubt, omit.
 - CRITICAL PRIVACY RULE: The strings <USER> and <REDACTED> MUST NEVER appear anywhere in your output.
   Any occurrence of these exact strings is a hard validation failure that discards this sample.
   Replace them as follows — no exceptions, including in result summaries and conclusion:
@@ -549,10 +558,21 @@ def main() -> None:
         max_tokens=args.max_tokens,
     )
 
+    from export_sft import generate_badcase_report
+
+    badcase_summary = generate_badcase_report(Path(jsonl_path), base)
+
     print(f"Saved to : {base}")
     print(f"  CSV          → {csv_path}")
     print(f"  JSONL        → {jsonl_path}")
     print(f"  next_action_openai_tools → {sft_path}  ({n_sft} training records)")
+    print(f"  badcase_summary.json     → {base / 'badcase_summary.json'}")
+    counts = badcase_summary.get("badcase_counts", {})
+    if counts:
+        for k, v in counts.items():
+            print(f"    {k}: {v}")
+    else:
+        print("    (无 badcase)")
     results.display_sample_record()
 
 

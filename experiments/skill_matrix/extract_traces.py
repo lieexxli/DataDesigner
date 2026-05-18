@@ -18,6 +18,8 @@ from argparse import ArgumentParser
 from dataclasses import dataclass
 from pathlib import Path
 
+from _tools import _validate_source_step
+
 # ── 常量 ──────────────────────────────────────────────────────────────────────
 
 SYSTEM_PROMPT = (
@@ -26,7 +28,7 @@ SYSTEM_PROMPT = (
     "AskUserQuestion, TaskCreate, TaskGet, TaskList, TaskStop, TaskUpdate, ToolSearch, "
     "EnterPlanMode, ExitPlanMode, EnterWorktree, ExitWorktree, ListMcpResourcesTool, "
     "ReadMcpResourceTool, Monitor, NotebookEdit, PowerShell, WebSearch, WebFetch, LSP, "
-    "CronCreate, CronDelete, CronList. "
+    "CronCreate, CronDelete, CronList, ScheduleWakeup. "
     "Think step by step. Use the minimum tools necessary."
 )
 
@@ -390,6 +392,14 @@ def _empty_result_ratio(seg: Segment) -> float:
     return trivial / len(seg.exchanges)
 
 
+def _get_source_schema_errors(exchanges: list[ToolExchange]) -> list[str]:
+    """返回所有 source step 的必填参数校验错误，空列表表示合法。"""
+    errors: list[str] = []
+    for i, ex in enumerate(exchanges, 1):
+        _validate_source_step(i, {"tool": ex.name, "args": ex.args, "result": ex.result}, errors)
+    return errors
+
+
 def _collect_segments(
     trace_dir: Path,
     min_tools: int,
@@ -430,11 +440,30 @@ def extract_chunks(
     include_subagents: bool = False,
     show_stats: bool = False,
     max_empty_ratio: float = 1.0,
+    include_invalid_source_steps: bool = False,
 ) -> int:
     """输出 Parquet（供 DataDesigner 蒸馏管道读取）。"""
     import pandas as pd
 
     segments, n_files = _collect_segments(trace_dir, min_tools, include_subagents, max_empty_ratio)
+
+    if not include_invalid_source_steps:
+        invalid_count = 0
+        invalid_reasons: dict[str, int] = {}
+        valid_segments = []
+        for seg in segments:
+            errors = _get_source_schema_errors(seg.exchanges)
+            if errors:
+                invalid_count += 1
+                for e in errors:
+                    invalid_reasons[e] = invalid_reasons.get(e, 0) + 1
+            else:
+                valid_segments.append(seg)
+        if invalid_count and show_stats:
+            print(f"source_schema_invalid_segments: {invalid_count}")
+            print(f"source_schema_invalid_reasons: {json.dumps(invalid_reasons, ensure_ascii=False)}")
+        segments = valid_segments
+
     rows = []
     for seg in segments:
         truncated_results = [len(e.result) > 800 for e in seg.exchanges]
@@ -511,12 +540,25 @@ def main() -> None:
         default=1.0,
         help="丢弃空/无信息 tool result 占比超过此阈值的 trace（0.0-1.0，默认不过滤）",
     )
+    p.add_argument(
+        "--include-invalid-source-steps",
+        action="store_true",
+        help="保留含必填参数缺失的 source step 的 trace（默认过滤）",
+    )
     args = p.parse_args()
 
     trace_dir = args.trace_dir.expanduser().resolve()
     if args.output_format == "chunks":
         output = args.output or Path("output/chunks/chunks.parquet")
-        n = extract_chunks(trace_dir, output, args.min_tools, args.include_subagents, args.stats, args.max_empty_ratio)
+        n = extract_chunks(
+            trace_dir,
+            output,
+            args.min_tools,
+            args.include_subagents,
+            args.stats,
+            args.max_empty_ratio,
+            args.include_invalid_source_steps,
+        )
     else:
         output = args.output or Path("output/real_traces/trace_messages.jsonl")
         n = extract_sft(trace_dir, output, args.min_tools, args.include_subagents, args.stats, args.max_empty_ratio)

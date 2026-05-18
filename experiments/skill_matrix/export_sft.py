@@ -76,6 +76,8 @@ _ARG_PROPERTIES: dict[str, dict[str, Any]] = {
     "query": {"type": "string", "description": "Search or tool lookup query."},
     "operation": {"type": "string", "description": "LSP operation type (e.g. 'definition', 'references')."},
     "symbol": {"type": "string", "description": "Symbol name for LSP lookup."},
+    "delaySeconds": {"type": "number", "description": "Seconds from now to wake up (clamped to [60, 3600])."},
+    "reason": {"type": "string", "description": "One-sentence explanation of the chosen delay."},
 }
 
 # 每个工具只暴露自己实际使用的参数，避免 schema 噪声。
@@ -220,11 +222,10 @@ def _tool_call_id(index: int) -> str:
 
 
 def _tool_call_message(step: dict, index: int) -> dict[str, Any]:
-    reasoning = str(step.get("reasoning", "")).strip()
     args = normalize_tool_args(step.get("args", {}))
     return {
         "role": "assistant",
-        "content": reasoning,
+        "content": "",
         "tool_calls": [
             {
                 "id": _tool_call_id(index),
@@ -298,6 +299,7 @@ def row_to_next_action_records(row: dict) -> list[dict]:
                     "num_tool_turns": len(steps),
                     "dangerous_command": bool(danger_reason),
                     "dangerous_command_reason": danger_reason,
+                    "step_reasoning": str(step.get("reasoning", "")).strip(),
                 },
             }
         )
@@ -390,6 +392,116 @@ def export(
     if skipped_dangerous:
         print(f"  跳过 {skipped_dangerous} 条危险命令样本（可用 --include-dangerous-command 导出）")
     return count
+
+
+_HALLUCINATION_KEYWORDS: frozenset[str] = frozenset(
+    ["hallucinat", "fabricat", "unsupported", "not supported", "invent", "幻觉", "捏造", "不存在", "不忠实"]
+)
+
+
+def _as_dict(value: Any) -> dict:
+    if isinstance(value, dict):
+        return value
+    if isinstance(value, str):
+        try:
+            parsed = json.loads(value)
+            return parsed if isinstance(parsed, dict) else {}
+        except json.JSONDecodeError:
+            return {}
+    return {}
+
+
+def _classify_badcase(row: dict) -> list[str]:
+    types: list[str] = []
+
+    traj_val = _as_dict(row.get("trajectory_validation") or {})
+    if not traj_val.get("is_valid", True):
+        errors = traj_val.get("error_messages") or []
+        if any("missing required args" in str(e) for e in errors):
+            types.append("source_schema_invalid")
+
+    priv_val = _as_dict(row.get("privacy_validation") or {})
+    if not priv_val.get("is_valid", True):
+        types.append("privacy_invalid")
+
+    if (row.get("faithfulness_score") or 0) <= 1:
+        types.append("low_faithfulness")
+
+    if (row.get("avg_score") or 0) < 3.0:
+        types.append("low_avg_score")
+
+    if (row.get("training_utility_score") or 0) < 3:
+        types.append("low_training_utility")
+
+    quality = _as_dict(row.get("quality") or {})
+    faithfulness_q = _as_dict(quality.get("faithfulness") or {})
+    reasoning = str(faithfulness_q.get("reasoning") or "").lower()
+    if any(kw in reasoning for kw in _HALLUCINATION_KEYWORDS):
+        types.append("conclusion_hallucination_suspected")
+
+    return types
+
+
+def _extract_evidence(row: dict) -> str:
+    quality = _as_dict(row.get("quality") or {})
+    faithfulness_q = _as_dict(quality.get("faithfulness") or {})
+    return str(faithfulness_q.get("reasoning") or "")[:100]
+
+
+def generate_badcase_report(dataset_path: Path, output_dir: Path) -> dict:
+    """从 dataset.jsonl/parquet 生成 badcase_summary.json 和 badcase_examples.csv。"""
+    df = load_dataset(dataset_path)
+    output_dir.mkdir(parents=True, exist_ok=True)
+
+    counts: dict[str, int] = {}
+    badcase_rows: list[dict] = []
+
+    for i, row in df.iterrows():
+        row_dict = _to_json_safe(row.to_dict())
+        types = _classify_badcase(row_dict)
+        for t in types:
+            counts[t] = counts.get(t, 0) + 1
+        if types:
+            badcase_rows.append(
+                {
+                    "row_index": i,
+                    "sft_instruction": row_dict.get("sft_instruction", ""),
+                    "avg_score": row_dict.get("avg_score", 0),
+                    "faithfulness_score": row_dict.get("faithfulness_score", 0),
+                    "training_utility_score": row_dict.get("training_utility_score", 0),
+                    "hard_rules_passed": row_dict.get("hard_rules_passed", False),
+                    "badcase_type": ", ".join(types),
+                    "evidence": _extract_evidence(row_dict),
+                    "session_file": row_dict.get("session_file", ""),
+                }
+            )
+
+    summary = {
+        "batch": dataset_path.parent.name,
+        "total_traces": len(df),
+        "badcase_counts": counts,
+    }
+
+    (output_dir / "badcase_summary.json").write_text(
+        json.dumps(summary, indent=2, ensure_ascii=False), encoding="utf-8"
+    )
+
+    _BADCASE_COLS = [
+        "row_index",
+        "sft_instruction",
+        "avg_score",
+        "faithfulness_score",
+        "training_utility_score",
+        "hard_rules_passed",
+        "badcase_type",
+        "evidence",
+        "session_file",
+    ]
+    pd.DataFrame(badcase_rows, columns=_BADCASE_COLS).to_csv(
+        output_dir / "badcase_examples.csv", index=False, encoding="utf-8"
+    )
+
+    return summary
 
 
 def main() -> None:

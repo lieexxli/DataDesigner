@@ -41,7 +41,8 @@ def test_next_action_tool_call_record():
     assert msgs[1]["role"] == "user"
     assert SYSTEM_PROMPT in msgs[0]["content"]
     assert "TODO" in msgs[1]["content"]
-    assert msgs[2]["content"] == "Find all TODOs."
+    assert msgs[2]["content"] == ""
+    assert result["metadata"]["step_reasoning"] == "Find all TODOs."
     assert msgs[2]["tool_calls"] == [
         {
             "id": "call_0",
@@ -122,6 +123,7 @@ def test_system_prompt_lists_all_matrix_tools():
         "CronCreate",
         "CronDelete",
         "CronList",
+        "ScheduleWakeup",
     ]:
         assert tool in SYSTEM_PROMPT
 
@@ -248,7 +250,8 @@ def test_export_uses_source_actions_with_distilled_reasoning():
     tool_msg = records[0]["messages"][-1]
     args = tool_msg["tool_calls"][0]["function"]["arguments"]
 
-    assert tool_msg["content"] == "Read the exact config definition."
+    assert tool_msg["content"] == ""
+    assert records[0]["metadata"]["step_reasoning"] == "Read the exact config definition."
     assert args == '{"file_path": "~/Downloads/project2025/DataDesigner/right.py", "offset": 370, "limit": 80}'
     assert records[1]["messages"][3]["content"] == "source result"
 
