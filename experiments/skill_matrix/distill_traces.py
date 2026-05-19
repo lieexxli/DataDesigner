@@ -83,8 +83,6 @@ class DistilledTrajectory(BaseModel):
 
 # ── Prompts ───────────────────────────────────────────────────────────────────
 
-# 蒸馏系统提示：定义模型角色，要求把真实 trace 清洗为自包含 SFT 训练样本，
-# 严格保留原始工具调用顺序和参数，禁止虚构内容，并规范化隐私占位符路径。
 DISTILL_SYSTEM_PROMPT = """\
 You are cleaning real Claude Code agent session chunks into high-quality SFT training data.
 
@@ -120,8 +118,6 @@ STRICT RULES:
   - Never reconstruct or guess real values.
 """
 
-# 蒸馏用户提示：把原始 session chunk（任务描述、工具调用序列、最终回复）
-# 填入模板，要求输出结构化 DistilledTrajectory，工具调用数必须与原始一致。
 DISTILL_PROMPT = """\
 Clean this real Claude Code session chunk into a training example.
 
@@ -142,8 +138,7 @@ summarize the actual decision process into one clear sentence. Do not copy think
 If no thinking is present, infer the reasoning from the tool call and its context.
 """
 
-# Judge 系统提示：定义评估角色，说明最终导出使用原始 trace 的工具/参数/结果，
-# judge 只评估蒸馏叙述（task_description、逐步 reasoning、conclusion）的质量。
+
 JUDGE_SYSTEM_PROMPT = """\
 You are evaluating distilled Claude Code agent trajectories for SFT training quality.
 The final exported tool name, arguments, and tool result come from the original trace,
@@ -151,8 +146,7 @@ not from the distilled step fields. Judge the distilled narration: task_descript
 per-step reasoning, and conclusion, against the source action sequence.
 """
 
-# Judge 用户提示：提供原始任务和蒸馏结果，要求按 faithfulness/standalone/
-# reasoning_quality/training_utility 四个维度逐一打分。
+
 JUDGE_PROMPT = """\
 Evaluate this distilled trajectory as SFT training data.
 

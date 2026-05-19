@@ -78,8 +78,27 @@ next_action_openai_tools.jsonl
 | 字段 | 是否用于训练 | 含义 |
 |---|---:|---|
 | `messages` | 是 | 对话前缀 + 当前要训练的 assistant action |
-| `tools` | 是，取决于训练框架/chat template | 31 个 Claude Code 工具的 OpenAI-compatible function schema（per-tool 精确参数，含 description） |
+| `tools` | 是，取决于训练框架/chat template | 31 个 Claude Code 内置工具的 per-tool function schema；若 trace 用到 `mcp__*` 工具，导出时会动态追加占位 schema（`additionalProperties: true`） |
 | `metadata` | 否 | 筛选、审计、调试和溯源信息 |
+
+#### metadata 字段表
+
+| 字段 | 来源 | 用途 |
+|---|---|---|
+| `source` | 固定 `"claude_code"` | 数据来源标记 |
+| `format` | 固定 `"openai_tools"` | 输出格式标记 |
+| `target_type` | `"tool_call"` \| `"final_response"` | 当前样本训练目标类型 |
+| `tool` | 步骤工具名（final_response 为 `""`） | 按工具切片统计/筛选 |
+| `step_index` | 当前决策点在 trace 中的位置 | 区分首步 vs 后续步 |
+| `num_prior_tool_results` | 上下文里已有的工具返回数 | 等于 `step_index` |
+| `num_tool_turns` | 整条 trace 的工具调用总数 | trace 复杂度 |
+| `avg_score` | 4 维评分均值 | 质量分桶 |
+| `faithfulness_score` / `standalone_score` / `reasoning_quality_score` / `training_utility_score` | LLMJudge 各维度 0-4 | 维度级筛选 |
+| `hard_rules_passed` | 轨迹 + 隐私校验是否都通过 | 硬筛 |
+| `dangerous_command` / `dangerous_command_reason` | 是否命中危险命令 + 原因 | 安全审计 |
+| `step_reasoning` | 蒸馏产出的本步 reasoning | 审计；**不进入训练 loss** |
+| `session_file` / `project` | 源 session 文件名 + 项目目录 | 溯源 |
+| `num_truncated_results` / `max_result_original_chars` | trace 中被截断的 result 数与最长 result 原始字符数 | 评估上下文丢失程度 |
 
 ### 工具调用样本示例
 
@@ -90,7 +109,7 @@ next_action_openai_tools.jsonl
     {"role": "user", "content": "Find all TODO comments in the Python files."},
     {
       "role": "assistant",
-      "content": "Find all TODOs.",
+      "content": "",
       "tool_calls": [
         {
           "id": "call_0",
@@ -145,7 +164,7 @@ next_action_openai_tools.jsonl
     {"role": "user", "content": "..."},
     {
       "role": "assistant",
-      "content": "Search for TODOs.",
+      "content": "",
       "tool_calls": [
         {
           "id": "call_0",
@@ -157,7 +176,7 @@ next_action_openai_tools.jsonl
     {"role": "tool", "tool_call_id": "call_0", "content": "src/main.py:42: # TODO"},
     {
       "role": "assistant",
-      "content": "Read the matching file before editing.",
+      "content": "",
       "tool_calls": [
         {
           "id": "call_1",
@@ -178,13 +197,14 @@ next_action_openai_tools.jsonl
 
 ### 质量过滤
 
-`export_sft.py` 支持三层过滤，按顺序应用：
+`export_sft.py` 支持多层过滤，按顺序应用（前 3 层在 trace 级，后 2 层在 record 级）：
 
 | 过滤层 | 参数 | 默认值 | 说明 |
 |---|---|---|---|
 | 硬规则 | — | — | `hard_rules_passed=True`（轨迹校验 + 隐私校验） |
 | faithfulness 硬门槛 | `--min-faithfulness` | 3 | 工具顺序错乱的样本单独拦截，不参与均值摊薄 |
 | 均值软门槛 | `--min-score` | 3.0 | 4 个评分维度的算术均值 |
+| 跨批次去重 | — | 默认启用 | 按 `session_file + human_text` 去重，保留 `avg_score` 最高的版本 |
 | 危险命令 | `--include-dangerous-command` | 默认跳过 | 跳过递归强制删除、`git reset --hard` 等高风险 shell action |
 | token 长度 | `--max-tokens` | 无限制 | 丢弃超过此 token 数的样本（粗估：4 chars/token） |
 
@@ -304,6 +324,8 @@ export_sft.py
 | `project` | 来源项目目录名 |
 
 ### dataset.jsonl 列
+
+除以下蒸馏新增列外，**所有种子列（`human_text`、`exchanges_json`、`final_text`、`num_tools`、`session_file`、`project`、`empty_result_ratio`、`num_truncated_results`、`max_result_original_chars`）会原样透传**，方便溯源和二次筛选。
 
 | 列 | 含义 |
 |---|---|
@@ -445,6 +467,7 @@ output/distilled/<timestamp>/
 | `badcase_examples.csv` | 每条 badcase 的评分、类型和 Judge reasoning 摘要 |
 | `builder_config.json` | DataDesigner config 快照 |
 | `metadata.json` | 本次运行元数据 |
+| `parquet-files/`, `tmp-partial-parquet-files/` | DataDesigner 内部分区 / 断点续传缓存 |
 
 对于 `N` 条源 trace，SFT 记录数为：
 
