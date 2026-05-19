@@ -117,3 +117,6 @@ fern/components/notebooks/*.ts
 
 # Graphify structural analysis cache (CI-only, cached via actions/cache)
 graphify-out/
+
+# Claude Code local config
+.claude/
